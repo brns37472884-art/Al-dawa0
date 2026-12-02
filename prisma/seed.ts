@@ -116,8 +116,8 @@ async function main() {
       },
     },
   });
-  await db.subscription.create({ data: { userId: patient.id, planKey: "PLUS", expiresAt: new Date(Date.now() + 300 * 24 * 3600 * 1000) } });
-  await db.payment.create({ data: { userId: patient.id, amount: 250, planKey: "PLUS", note: "اشتراك تجريبي — تفعيل يدوي" } });
+  await db.subscription.create({ data: { userId: patient.id, planKey: "EARLY", expiresAt: new Date(Date.now() + 300 * 24 * 3600 * 1000) } });
+  await db.payment.create({ data: { userId: patient.id, amount: 730, planKey: "EARLY", note: "اشتراك تجريبي — تفعيل يدوي" } });
   for (const t of ["DATA_PROCESSING", "AI_ANALYSIS", "DOCTOR_SHARE", "NOTIFICATIONS", "LAB_RESULT_SHARING"]) {
     await db.consent.create({ data: { userId: patient.id, type: t as never, granted: true, source: "REGISTER" } });
   }
@@ -137,7 +137,7 @@ async function main() {
       },
     },
   });
-  await db.subscription.create({ data: { userId: p2.id, planKey: "FAMILY", expiresAt: new Date(Date.now() + 200 * 24 * 3600 * 1000) } });
+  await db.subscription.create({ data: { userId: p2.id, planKey: "EARLY_ADV", expiresAt: new Date(Date.now() + 200 * 24 * 3600 * 1000) } });
   for (const t of ["DATA_PROCESSING", "AI_ANALYSIS", "DOCTOR_SHARE", "NOTIFICATIONS", "LAB_RESULT_SHARING"]) {
     await db.consent.create({ data: { userId: p2.id, type: t as never, granted: true, source: "REGISTER" } });
   }

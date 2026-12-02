@@ -4,14 +4,15 @@ import { useLang } from "@/lib/i18n";
 import { api, ApiError, fmtDate } from "@/lib/api";
 import { Card, CardContent, Badge, Button, Input, Label } from "@/components/ui/core";
 import { LoadingBlock, EmptyState } from "@/components/shared/common";
+import { PlanSections, type PlanView } from "@/components/shared/plan-cards";
 import { PatientShell } from "./patient-home";
 
-interface PlanItem { key: string; nameAr: string; nameEn: string; priceEgp: number; reportsLimit: number; featuresAr: string[]; featuresEn: string[] }
+type PlanItem = PlanView;
 interface RequestItem { id: string; planKey: string; amountEgp: number; method: string; senderRef: string | null; status: string; reviewNote: string | null; createdAt: string; reviewedAt: string | null }
 interface PayData { requests: RequestItem[]; subscription: { planKey: string; expiresAt: string | null } | null; info: Record<string, string> }
 
 const METHODS = ["CASH", "INSTAPAY", "BANK_TRANSFER"] as const;
-const ERR_CODES = ["INVALID_PLAN", "INVALID_METHOD", "NO_FILE", "UNSUPPORTED_FORMAT", "FILE_TOO_LARGE", "EMPTY_FILE", "PENDING_EXISTS", "RATE_LIMITED"];
+const ERR_CODES = ["AGE_NOT_ELIGIBLE", "NEED_BASE_PLAN", "INVALID_PLAN", "INVALID_METHOD", "NO_FILE", "UNSUPPORTED_FORMAT", "FILE_TOO_LARGE", "EMPTY_FILE", "PENDING_EXISTS", "RATE_LIMITED"];
 const MAX_BYTES = 5 * 1024 * 1024;
 
 export function SubscriptionPage() {
@@ -33,7 +34,7 @@ export function SubscriptionPage() {
   useEffect(() => {
     load();
     api<{ plans: PlanItem[] }>("/api/plans").then((d) => {
-      const paid = (d.plans ?? []).filter((p) => p.priceEgp > 0);
+      const paid = (d.plans ?? []).filter((p) => p.priceEgp !== null && p.priceEgp > 0);
       setPlans(paid);
       const wanted = new URLSearchParams(window.location.search).get("plan") ?? "";
       setPlanKey(paid.find((p) => p.key === wanted)?.key ?? paid[0]?.key ?? "");
@@ -44,7 +45,7 @@ export function SubscriptionPage() {
 
   const selected = plans.find((p) => p.key === planKey) ?? null;
   const pending = data.requests.some((r) => r.status === "PENDING");
-  const planName = (k: string) => { const p = plans.find((x) => x.key === k); return p ? (lang === "ar" ? p.nameAr : p.nameEn) : k; };
+  const planName = (k: string) => { if (k === "FREE") return lang === "ar" ? "أساسي" : "Basic"; const p = plans.find((x) => x.key === k); return p ? (lang === "ar" ? p.nameAr : p.nameEn) : k; };
   const tone = (s: string) => (s === "APPROVED" ? "success" : s === "REJECTED" ? "urgent" : "warning") as "success" | "urgent" | "warning";
 
   const pick = (f: File | null) => {
@@ -101,15 +102,8 @@ export function SubscriptionPage() {
         <EmptyState text={t("sub.noPlans")} />
       ) : (
         <form onSubmit={submit} className="mb-6 space-y-4">
-          <div className="grid gap-3 md:grid-cols-2">
-            {plans.map((p) => (
-              <button key={p.key} type="button" onClick={() => setPlanKey(p.key)} className={`rounded-2xl border p-4 text-start ${planKey === p.key ? "border-medblue bg-lightblue" : "border-line bg-white"}`}>
-                <div className="font-bold text-navy">{lang === "ar" ? p.nameAr : p.nameEn}</div>
-                <div className="mt-1 text-2xl font-extrabold text-medblue">{p.priceEgp} <span className="text-sm font-semibold text-muted">{t("packages.currency")} / {t("packages.perMonth")}</span></div>
-                <div className="mt-1 text-xs text-muted">{p.reportsLimit === -1 ? t("packages.unlimited") : t("packages.reportsPerMonth", { n: p.reportsLimit })}</div>
-              </button>
-            ))}
-          </div>
+          <PlanSections plans={plans} selectedKey={planKey} onSelect={setPlanKey} />
+          <p className="rounded-xl bg-lightblue p-3 text-xs text-muted">{t("plans.pay")}</p>
 
           <Card><CardContent className="space-y-4 p-4">
             <div>

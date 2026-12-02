@@ -122,20 +122,33 @@ export function AdminDashboardPage() {
       )}
 
       {tab === "plans" && (
-        <div className="grid gap-3 sm:grid-cols-3">
-          {((data.plans as Array<{ key: string; nameAr: string; priceEgp: number; reportsLimit: number; isActive: boolean }>) ?? []).map((p) => (
-            <Card key={p.key}><CardContent className="p-4">
-              <div className="flex items-center justify-between"><span className="font-bold text-navy">{p.nameAr}</span>
-                <Switch checked={p.isActive} onCheckedChange={(v) => post("update", { key: p.key, isActive: v })} id={`plan-${p.key}`} />
-              </div>
-              <div className="mt-2"><Label>{t("a.plans.price")}</Label>
-                <Input type="number" defaultValue={p.priceEgp} onBlur={(e) => post("update", { key: p.key, priceEgp: Number(e.target.value) })} />
-              </div>
-              <div className="mt-2"><Label>{t("a.plans.limit")}</Label>
-                <Input type="number" defaultValue={p.reportsLimit} onBlur={(e) => post("update", { key: p.key, reportsLimit: Number(e.target.value) })} />
-              </div>
-            </CardContent></Card>
-          ))}
+        <div className="space-y-3">
+          <p className="rounded-xl bg-lightblue p-3 text-xs text-muted">{t("a.plans.note")}</p>
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            {((data.plans as Array<{ key: string; nameAr: string; kind: string; ageMin: number | null; ageMax: number | null; priceEgp: number | null; totalWithExtrasEgp: number | null; isActive: boolean; isApproved: boolean }>) ?? []).map((p) => (
+              <Card key={p.key} className={p.isApproved ? "" : "border-warning"}><CardContent className="space-y-2 p-4">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-bold text-navy">{p.nameAr}</span>
+                  <Badge tone={p.isApproved ? "success" : "warning"}>{p.isApproved ? t("a.plans.approved") : t("a.plans.notApproved")}</Badge>
+                </div>
+                <div className="text-xs text-muted">
+                  {p.ageMin !== null && p.ageMax !== null ? t("plans.ageRange", { a: p.ageMin, b: p.ageMax }) : p.ageMin !== null ? t("plans.ageFrom", { a: p.ageMin }) : "—"}
+                </div>
+                <div className="text-2xl font-extrabold text-medblue">
+                  {p.priceEgp === null ? t("plans.doctorOnly") : <>{p.priceEgp} <span className="text-sm font-semibold text-muted">{t("packages.currency")}</span></>}
+                </div>
+                {p.totalWithExtrasEgp !== null && <div className="text-xs text-muted">{t("plans.totalWithExtras")}: {p.totalWithExtrasEgp}</div>}
+                <div className="flex items-center justify-between gap-2 border-t border-line pt-2">
+                  <Label htmlFor={`appr-${p.key}`}>{t("a.plans.approve")}</Label>
+                  <Switch checked={p.isApproved} onCheckedChange={(v) => post("update", { key: p.key, isApproved: v })} id={`appr-${p.key}`} />
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <Label htmlFor={`plan-${p.key}`}>{t("a.plans.active")}</Label>
+                  <Switch checked={p.isActive} onCheckedChange={(v) => post("update", { key: p.key, isActive: v })} id={`plan-${p.key}`} />
+                </div>
+              </CardContent></Card>
+            ))}
+          </div>
         </div>
       )}
 
@@ -295,13 +308,13 @@ function RenameMarkaz({ id, name, post }: { id: string; name: string; post: (op:
 
 function PaymentsTab({ data, post }: { data: Record<string, unknown>; post: (op: string, body: Record<string, unknown>) => Promise<boolean> }) {
   const { t, lang } = useLang();
-  const [pf, setPf] = useState({ email: "", amount: "", planKey: "PLUS", note: "" });
+  const [pf, setPf] = useState({ email: "", amount: "", planKey: "EARLY", note: "" });
   return (
     <div className="space-y-4">
       <Card><CardContent className="grid gap-2 p-4 sm:grid-cols-5">
         <Input dir="ltr" placeholder={t("a.payments.userEmail")} value={pf.email} onChange={(e) => setPf({ ...pf, email: e.target.value })} />
         <Input dir="ltr" type="number" placeholder={t("a.payments.amount")} value={pf.amount} onChange={(e) => setPf({ ...pf, amount: e.target.value })} />
-        <Select value={pf.planKey} onValueChange={(v) => setPf({ ...pf, planKey: v })} options={["PLUS", "FAMILY"].map((k) => ({ value: k, label: k }))} />
+        <Select value={pf.planKey} onValueChange={(v) => setPf({ ...pf, planKey: v })} options={["START", "PREVENT", "PREVENT_PLUS", "EARLY", "EARLY_ADV", "MONITOR", "FU_FPG", "FU_FIT"].map((k) => ({ value: k, label: k }))} />
         <Input placeholder={t("a.payments.note")} value={pf.note} onChange={(e) => setPf({ ...pf, note: e.target.value })} />
         <Button disabled={!pf.email || !pf.amount} onClick={() => post("add-manual", { ...pf, amount: Number(pf.amount) })}>{t("a.payments.record")}</Button>
       </CardContent></Card>

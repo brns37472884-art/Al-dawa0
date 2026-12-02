@@ -1,4 +1,5 @@
 import { notifyAdmins } from "@/lib/notifications/admin";
+import { PLAN_CATALOG, planPrice, settingsFromRows } from "@/lib/plan-catalog";
 import { NextRequest } from "next/server";
 import { db } from "@/lib/db";
 import { requireCapability } from "@/lib/permissions";
@@ -52,8 +53,26 @@ export async function POST(req: NextRequest) {
   const senderRef = String(form.get("senderRef") ?? "").trim().slice(0, 120) || null;
   if (!(PAYMENT_METHODS as readonly string[]).includes(method)) return jsonError("INVALID_METHOD", 400);
 
+  // الباقة لازم تكون معتمدة من الأدمن ومفعّلة وقابلة للشراء (فئة عمرية أو متابعة بسعر)
   const plan = await db.plan.findUnique({ where: { key: planKey } });
-  if (!plan || !plan.isActive || plan.priceEgp <= 0) return jsonError("INVALID_PLAN", 400);
+  if (!plan || !plan.isActive || !plan.isApproved || (plan.kind !== "AGE" && plan.kind !== "FOLLOWUP")) return jsonError("INVALID_PLAN", 400);
+  const price = planPrice(plan.key, settingsFromRows(await db.systemSetting.findMany()));
+  if (price === null || price <= 0) return jsonError("INVALID_PLAN", 400);
+
+  // الباقة العمرية: لو تاريخ الميلاد معروف لازم يطابق الفئة
+  const me = await db.user.findUnique({ where: { id: user.id }, select: { dateOfBirth: true } });
+  if (plan.kind === "AGE" && me?.dateOfBirth) {
+    const now = new Date();
+    let age = now.getFullYear() - me.dateOfBirth.getFullYear();
+    const m = now.getMonth() - me.dateOfBirth.getMonth();
+    if (m < 0 || (m === 0 && now.getDate() < me.dateOfBirth.getDate())) age--;
+    if ((plan.ageMin !== null && age < plan.ageMin) || (plan.ageMax !== null && age > plan.ageMax)) return jsonError("AGE_NOT_ELIGIBLE", 400);
+  }
+  // باقات المتابعة: للعميل اللي أتم باقة عمرية معتمدة قبل كده
+  if (plan.kind === "FOLLOWUP") {
+    const base = await db.paymentRequest.count({ where: { userId: user.id, status: "APPROVED", planKey: { in: PLAN_CATALOG.filter((p) => p.kind === "AGE").map((p) => p.key) } } });
+    if (base === 0) return jsonError("NEED_BASE_PLAN", 400);
+  }
 
   const pending = await db.paymentRequest.count({ where: { userId: user.id, status: "PENDING" } });
   if (pending > 0) return jsonError("PENDING_EXISTS", 409);
@@ -71,7 +90,7 @@ export async function POST(req: NextRequest) {
     data: {
       userId: user.id,
       planKey: plan.key,
-      amountEgp: plan.priceEgp,
+      amountEgp: price,
       method,
       senderRef,
       proofData: new Uint8Array(buffer),

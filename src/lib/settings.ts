@@ -1,4 +1,5 @@
 import { db } from "@/lib/db";
+import { PLAN_SETTING_DEFAULTS } from "./plan-catalog";
 
 /**
  * إعدادات النظام القابلة للضبط من لوحة المدير — قيم افتراضية آمنة.
@@ -49,6 +50,7 @@ export const SETTING_DEFAULTS = {
     noteAr: "أقصى عدد نتائج يمكن للمعمل رفعها يوميًا",
     noteEn: "Max daily uploads per lab",
   },
+  ...PLAN_SETTING_DEFAULTS,
 } as const;
 
 export type SettingKey = keyof typeof SETTING_DEFAULTS;

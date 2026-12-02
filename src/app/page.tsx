@@ -4,27 +4,16 @@ import { useLang } from "@/lib/i18n";
 import { Navbar, Footer } from "@/components/layout/public-chrome";
 import { Button, Badge, Card, CardContent } from "@/components/ui/core";
 import { api } from "@/lib/api";
+import { PlanSections, type PlanView } from "@/components/shared/plan-cards";
 import { ArrowLeft, ShieldCheck, Activity, Stethoscope, FileSearch, FolderHeart, GitCompareArrows, ListChecks, Bot, Lock, EyeOff, Sparkles, Building2, FileCheck2, MapPin } from "lucide-react";
 
-interface Plan {
-  key: string;
-  nameAr: string;
-  nameEn: string;
-  priceEgp: number;
-  reportsLimit: number;
-  featuresAr: string[];
-  featuresEn: string[];
-  isActive: boolean;
-  sortOrder: number;
-}
-
 function Packages() {
-  const { t, lang } = useLang();
-  const [plans, setPlans] = useState<Plan[] | null>(null);
+  const { t } = useLang();
+  const [plans, setPlans] = useState<PlanView[] | null>(null);
 
   useEffect(() => {
-    api<{ plans: Plan[] }>("/api/plans")
-      .then((d) => setPlans((d.plans ?? []).filter((p) => p.isActive)))
+    api<{ plans: PlanView[] }>("/api/plans")
+      .then((d) => setPlans(d.plans ?? []))
       .catch(() => setPlans([]));
   }, []);
 
@@ -37,42 +26,25 @@ function Packages() {
             {t("packages.title").split(" ")[0]}{" "}
             <span className="text-medblue">{t("packages.title").split(" ").slice(1).join(" ")}</span>
           </h2>
-          <p className="mt-2 text-muted">{t("packages.sub")}</p>
+          <p className="mt-2 text-muted">{t("plans.scientific")}</p>
         </div>
-        <div className="grid gap-6 md:grid-cols-3">
-          {(plans ?? [null, null, null]).map((p, i) => {
-            const popular = i === 1;
-            const features = p ? (lang === "ar" ? p.featuresAr : p.featuresEn) : [];
-            const limit = p ? (p.reportsLimit === -1 ? t("packages.unlimited") : t("packages.reportsPerMonth", { n: p.reportsLimit })) : "";
-            return (
-              <Card key={p?.key ?? i} className={`card-hover relative overflow-hidden ${popular ? "border-medblue shadow-lg" : ""}`}>
-                {popular && (
-                  <span className="absolute end-4 top-4 rounded-full bg-medblue px-3 py-1 text-xs font-bold text-white">{t("packages.popular")}</span>
-                )}
-                <CardContent className="p-6 pt-8">
-                  <h3 className="text-lg font-bold text-navy">{p ? (lang === "ar" ? p.nameAr : p.nameEn) : "—"}</h3>
-                  <div className="mt-2 flex items-baseline gap-2">
-                    <span className="text-3xl font-extrabold text-medblue">{p ? (p.priceEgp === 0 ? t("packages.free") : p.priceEgp) : "—"}</span>
-                    {p && p.priceEgp > 0 && <span className="text-sm text-muted">{t("packages.currency")}</span>}
-                  </div>
-                  {p && <div className="mt-1 text-xs text-muted">/ {t("packages.perMonth")} · {limit}</div>}
-                  <ul className="mt-4 space-y-2">
-                    {features.map((f) => (
-                      <li key={f} className="flex items-start gap-2 text-sm text-ink">
-                        <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-success" />
-                        {f}
-                      </li>
-                    ))}
-                  </ul>
-                  <Button asChild className="mt-6 w-full" variant={popular ? "default" : "outline"}>
-                    <a href={p && p.priceEgp > 0 ? `/app/subscription?plan=${encodeURIComponent(p.key)}` : "/register"}>{t("packages.choose")}</a>
-                  </Button>
-                </CardContent>
-              </Card>
-            );
-          })}
-        </div>
-        <p className="mx-auto mt-6 max-w-2xl rounded-xl bg-white/80 p-3 text-center text-xs text-muted">{t("packages.note")}</p>
+        {plans === null ? (
+          <p className="text-center text-muted">{t("common.loading")}</p>
+        ) : plans.length === 0 ? (
+          <p className="rounded-xl bg-white/80 p-4 text-center text-sm text-muted">{t("plans.empty")}</p>
+        ) : (
+          <PlanSections
+            plans={plans}
+            renderFooter={(p) =>
+              p.priceEgp !== null ? (
+                <Button asChild className="w-full">
+                  <a href={`/app/subscription?plan=${encodeURIComponent(p.key)}`}>{t("plans.choose")}</a>
+                </Button>
+              ) : null
+            }
+          />
+        )}
+        <p className="mx-auto mt-8 max-w-2xl rounded-xl bg-white/80 p-3 text-center text-xs text-muted">{t("packages.note")}</p>
       </div>
     </section>
   );

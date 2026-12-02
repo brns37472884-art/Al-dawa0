@@ -666,7 +666,7 @@ model Subscription {
 }
 
 model Plan {
-  key            String  @id // FREE | PLUS | FAMILY
+  key            String  @id // START | PREVENT | ... | FU_FPG | FU_FIT | FREE (داخلية)
   nameAr         String
   nameEn         String
   priceEgp       Float   @default(0)
@@ -676,6 +676,12 @@ model Plan {
   includesReview Boolean @default(false)
   isActive       Boolean @default(true)
   sortOrder      Int     @default(0)
+  /// AGE | DOCTOR_ONLY | FOLLOWUP | INTERNAL (FREE داخلية لا تُعرض)
+  kind           String  @default("AGE")
+  ageMin         Int?
+  ageMax         Int?
+  /// لا تُعرض الباقة للعملاء إلا بعد اعتماد الأدمن (اعتماد الطبيب)
+  isApproved     Boolean @default(false)
 }
 
 model Payment {

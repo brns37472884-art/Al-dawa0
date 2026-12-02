@@ -5,6 +5,7 @@
  * ممنوع التشغيل مع أي حساب ديمو في الإنتاج.
  */
 import { PrismaClient } from "@prisma/client";
+import { syncPlans } from "../src/lib/plan-catalog";
 
 export const db = new PrismaClient();
 
@@ -87,25 +88,6 @@ export const KNOWLEDGE = [
   { org: "NICE", titleAr: "إرشادات NICE للمرض المزمن", version: "NG203", publishedAt: "2021" },
 ] as const;
 
-// ---------------- الباقات — 0 / 250 / 500 جنيه (قرار صاحب المشروع) ----------------
-export const PLANS = [
-  {
-    key: "FREE", nameAr: "الباقة المجانية", nameEn: "Free Plan", priceEgp: 0, reportsLimit: 3, sortOrder: 1, includesReview: false,
-    featuresAr: JSON.stringify(["إنشاء الملف الصحي", "3 تقارير شهريًا", "شرح أساسي للنتائج", "سجل صحي أساسي", "خطة فحوصات وقائية"]),
-    featuresEn: JSON.stringify(["Health profile", "3 reports/month", "Basic results explanation", "Basic health record", "Preventive screening plan"]),
-  },
-  {
-    key: "PLUS", nameAr: "الباقة المتقدمة", nameEn: "Plus Plan", priceEgp: 250, reportsLimit: -1, sortOrder: 2, includesReview: true,
-    featuresAr: JSON.stringify(["تقارير غير محدودة", "مقارنة تاريخية متقدمة", "متابعة صحية مستمرة", "تذكيرات شخصية", "مراجعة طبية شهرية", "أولوية في التنبيهات"]),
-    featuresEn: JSON.stringify(["Unlimited reports", "Advanced comparisons", "Continuous follow-up", "Personal reminders", "Monthly medical review", "Alert priority"]),
-  },
-  {
-    key: "FAMILY", nameAr: "باقة العائلة", nameEn: "Family Plan", priceEgp: 500, reportsLimit: -1, sortOrder: 3, includesReview: true,
-    featuresAr: JSON.stringify(["كل مزايا المتقدمة", "ملفات صحية لأفراد الأسرة", "متابعة أفراد الأسرة بتفويض", "فصل خصوصية كامل لكل فرد", "حتى 5 أفراد", "مراجعة طبية شهرية"]),
-    featuresEn: JSON.stringify(["All Plus features", "Family member profiles", "Delegated family follow-up", "Full privacy per member", "Up to 5 members", "Monthly medical review"]),
-  },
-] as const;
-
 // ---------------- مراكز سوهاج — أسماء مؤقتة تُستبدل من لوحة الإدارة ----------------
 export async function seedSohagNetwork(): Promise<Record<number, string>> {
   const markazIds: Record<number, string> = {};
@@ -130,9 +112,7 @@ export async function seedSohagNetwork(): Promise<Record<number, string>> {
 
 // ---------------- البيانات المرجعية المشتركة ----------------
 export async function seedReferenceData(): Promise<void> {
-  for (const p of PLANS) {
-    await db.plan.upsert({ where: { key: p.key }, create: { ...p }, update: {} }); // لا نكتب فوق أسعار عدّلتها الإدارة
-  }
+  await syncPlans(db); // باقات الفئات العمرية (غير معتمدة حتى يعتمدها الأدمن)
   for (const c of CATALOG) {
     await db.testCatalog.upsert({ where: { key: c.key }, create: { ...c }, update: { ...c } });
   }

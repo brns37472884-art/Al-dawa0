@@ -1,3 +1,4 @@
+import { PLAN_CATALOG, PLAN_CENTER_PRICE_KEYS, buildPlanView, catalogPlan, settingsFromRows, syncPlans } from "@/lib/plan-catalog";
 import { NextRequest } from "next/server";
 import { db } from "@/lib/db";
 import { requireCapability } from "@/lib/permissions";
@@ -27,7 +28,7 @@ export async function GET(_req: NextRequest, ctx: { params: Promise<{ section: s
     const [users, activeUsers, subscribers, revenue, reports, pendingReviews, openAlerts, failedReports, securityEvents, activeLabs] = await Promise.all([
       db.user.count(),
       db.user.count({ where: { lastLoginAt: { gte: monthAgo } } }),
-      db.subscription.count({ where: { planKey: { in: ["PLUS", "FAMILY"] }, status: "ACTIVE" } }),
+      db.subscription.count({ where: { planKey: { notIn: ["FREE"] }, status: "ACTIVE" } }),
       db.payment.aggregate({ _sum: { amount: true } }),
       db.medicalReport.count(),
       db.doctorReview.count({ where: { status: { in: ["PENDING", "IN_REVIEW", "NEEDS_INFO"] } } }),
@@ -97,10 +98,14 @@ export async function GET(_req: NextRequest, ctx: { params: Promise<{ section: s
   }
 
   if (section === "plans") {
-    const plans = await db.plan.findMany({ orderBy: { sortOrder: "asc" } });
-    return jsonOk({
-      plans: plans.map((p) => ({ ...p, featuresAr: JSON.parse(p.featuresAr) as string[], featuresEn: JSON.parse(p.featuresEn) as string[] })),
+    const [rows, settingRows] = await Promise.all([db.plan.findMany({ where: { kind: { not: "INTERNAL" } }, orderBy: { sortOrder: "asc" } }), db.systemSetting.findMany()]);
+    const st = settingsFromRows(settingRows);
+    const plans = rows.map((r) => {
+      const c = catalogPlan(r.key);
+      const v = c ? buildPlanView(c, st) : null;
+      return { key: r.key, nameAr: r.nameAr, nameEn: r.nameEn, kind: r.kind, ageMin: r.ageMin, ageMax: r.ageMax, isActive: r.isActive, isApproved: r.isApproved, priceEgp: v?.priceEgp ?? null, totalWithExtrasEgp: v?.totalWithExtrasEgp ?? null };
     });
+    return jsonOk({ plans });
   }
 
   if (section === "payments") {
@@ -355,22 +360,17 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ section: s
   }
 
   // ---------- plans ----------
+  // الأسعار تُعدَّل من الإعدادات (PLAN_*) — هنا اعتماد الباقة وتفعيلها فقط
   if (section === "plans" && op === "update") {
     const key = String(body.key ?? "");
     const data: Record<string, unknown> = {};
-    if (body.priceEgp !== undefined) {
-      const n = Number(body.priceEgp);
-      if (!Number.isFinite(n) || n < 0) return jsonError("INVALID_NUMBER", 400);
-      data.priceEgp = n;
-    }
-    if (body.reportsLimit !== undefined) {
-      const n = Number(body.reportsLimit);
-      if (!Number.isInteger(n) || n < -1 || n > 10000) return jsonError("INVALID_NUMBER", 400);
-      data.reportsLimit = n;
-    }
     if (body.isActive !== undefined) data.isActive = body.isActive === true;
+    if (body.isApproved !== undefined) data.isApproved = body.isApproved === true;
+    if (Object.keys(data).length === 0) return jsonError("INVALID_BODY", 400);
+    const existing = await db.plan.findUnique({ where: { key } });
+    if (!existing || existing.kind === "INTERNAL") return jsonError("NOT_FOUND", 404);
     await db.plan.update({ where: { key }, data });
-    await logAudit("PLAN_UPDATE", { req, actorUserId: user.id, actorRole: user.role, entityType: "Plan", entityId: key });
+    await logAudit(data.isApproved === undefined ? "PLAN_UPDATE" : data.isApproved ? "PLAN_APPROVE" : "PLAN_UNAPPROVE", { req, actorUserId: user.id, actorRole: user.role, entityType: "Plan", entityId: key });
     return jsonOk({ ok: true });
   }
 
@@ -378,7 +378,7 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ section: s
   if (section === "payments" && op === "add-manual") {
     const email = String(body.email ?? "").trim().toLowerCase();
     const amount = Number(body.amount);
-    const planKey = ["FREE", "PLUS", "FAMILY"].includes(String(body.planKey ?? "")) ? String(body.planKey) : null;
+    const planKey = ["FREE", ...PLAN_CATALOG.filter((p) => p.kind === "AGE" || p.kind === "FOLLOWUP").map((p) => p.key)].includes(String(body.planKey ?? "")) ? String(body.planKey) : null;
     const target = await db.user.findUnique({ where: { email } });
     if (!target) return jsonError("USER_NOT_FOUND", 404);
     if (!Number.isFinite(amount) || amount <= 0) return jsonError("INVALID_NUMBER", 400);
@@ -442,10 +442,16 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ section: s
     const value = String(body.value ?? "").trim().slice(0, String(body.key ?? "").startsWith("PAY_") ? 300 : 60);
     if (!(key in SETTING_DEFAULTS)) return jsonError("UNKNOWN_SETTING", 400);
     const numericKeys = ["DOCTOR_SLA_HOURS", "LAB_SLA_HOURS", "PENDING_CLAIM_EXPIRY_DAYS", "LAB_DAILY_UPLOAD_LIMIT"];
+    // أسعار الباقات: أرقام فقط (حتى 5 خانات) — وأسعار المراكز تقبل الفراغ = "السعر حسب المركز"
+    if (key.startsWith("PLAN_")) {
+      const allowEmpty = (PLAN_CENTER_PRICE_KEYS as string[]).includes(key);
+      if (!(allowEmpty && value === "") && !/^\d{1,5}$/.test(value)) return jsonError("INVALID_VALUE", 400);
+    }
     const boolKeys = ["ALLOW_PATIENT_UPLOAD", "LAB_RESULTS_EXEMPT_FROM_LIMIT"];
     if (numericKeys.includes(key) && !/^\d{1,4}$/.test(value)) return jsonError("INVALID_VALUE", 400);
     if (boolKeys.includes(key) && !["true", "false"].includes(value)) return jsonError("INVALID_VALUE", 400);
     await setSetting(key as keyof typeof SETTING_DEFAULTS, value);
+    if (key.startsWith("PLAN_")) await syncPlans(db); // تحديث السعر المخزّن للباقات
     await logAudit("SETTING_UPDATE", { req, actorUserId: user.id, actorRole: user.role, entityType: "SystemSetting", entityId: key, meta: { value } });
     return jsonOk({ ok: true });
   }
