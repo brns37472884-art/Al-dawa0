@@ -1,7 +1,7 @@
 "use client";
 import { ReactNode } from "react";
 import { useLang } from "@/lib/i18n";
-import { Badge, Card, CardContent } from "@/components/ui/core";
+import { Card, CardContent } from "@/components/ui/core";
 import type { PlanView } from "@/lib/plan-catalog";
 
 export type { PlanView };
@@ -17,7 +17,6 @@ export function ageText(p: Pick<PlanView, "ageMin" | "ageMax">, t: (k: string, v
 export function PlanCard({ p, footer, selected, onClick }: { p: PlanView; footer?: ReactNode; selected?: boolean; onClick?: () => void }) {
   const { t, lang } = useLang();
   const ar = lang === "ar";
-  const age = ageText(p, t);
   return (
     <Card className={`card-hover h-full ${selected ? "border-medblue ring-2 ring-medblue/30" : ""}`}>
       <div
@@ -28,10 +27,7 @@ export function PlanCard({ p, footer, selected, onClick }: { p: PlanView; footer
         className={`block h-full w-full text-start ${onClick ? "cursor-pointer" : ""}`}
       >
         <CardContent className="flex h-full flex-col p-5">
-          <div className="flex items-start justify-between gap-2">
-            <h3 className="text-lg font-bold text-navy">{ar ? p.nameAr : p.nameEn}</h3>
-            {age && <Badge tone="info">{age}</Badge>}
-          </div>
+          <h3 className="text-lg font-bold text-navy">{ar ? p.nameAr : p.nameEn}</h3>
 
           {p.priceEgp === null ? (
             <div className="mt-2 text-xl font-extrabold text-medblue">{t("plans.doctorOnly")}</div>
@@ -41,13 +37,11 @@ export function PlanCard({ p, footer, selected, onClick }: { p: PlanView; footer
                 <span className="text-3xl font-extrabold text-medblue">{p.priceEgp}</span>
                 <span className="text-sm text-muted">{t("packages.currency")}</span>
               </div>
-              <div className="text-xs text-muted">{t("plans.estimate")}</div>
             </div>
           )}
 
           <div className="mt-auto pt-4">
             {footer}
-            <p className="mt-3 border-t border-line pt-3 text-xs text-muted">{t("plans.disclaimer")}</p>
           </div>
         </CardContent>
       </div>
