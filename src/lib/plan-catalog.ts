@@ -219,10 +219,13 @@ export async function syncPlans(db: SyncClient): Promise<void> {
       featuresAr: JSON.stringify(p.includesAr), featuresEn: JSON.stringify(p.includesEn),
       includesReview: true,
     };
+    // PLANS_AUTO_APPROVE=true (اختياري، يضبطه صاحب المشروع على Railway): يعتمد الباقات تلقائيًا عند النشر.
+    // الافتراضي مقفول: الباقة لا تظهر للعملاء إلا باعتماد الأدمن. بعد الاعتماد احذف المتغير ليبقى الاعتماد يدويًا.
+    const auto = process.env.PLANS_AUTO_APPROVE === "true";
     await db.plan.upsert({
       where: { key: p.key },
-      create: { key: p.key, ...common, isApproved: false, isActive: true },
-      update: common,
+      create: { key: p.key, ...common, isApproved: auto && p.kind !== "INTERNAL", isActive: true },
+      update: auto ? { ...common, isApproved: true } : common,
     });
   }
   // الباقة المجانية الداخلية: لازمة لحد التقارير عند التسجيل — لا تُعرض أبدًا
