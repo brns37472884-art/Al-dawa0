@@ -1,6 +1,5 @@
 "use client";
 import { ReactNode } from "react";
-import { ShieldCheck, Plus } from "lucide-react";
 import { useLang } from "@/lib/i18n";
 import { Badge, Card, CardContent } from "@/components/ui/core";
 import type { PlanView } from "@/lib/plan-catalog";
@@ -19,7 +18,6 @@ export function PlanCard({ p, footer, selected, onClick }: { p: PlanView; footer
   const { t, lang } = useLang();
   const ar = lang === "ar";
   const age = ageText(p, t);
-  const includes = ar ? p.includesAr : p.includesEn;
   return (
     <Card className={`card-hover h-full ${selected ? "border-medblue ring-2 ring-medblue/30" : ""}`}>
       <div
@@ -44,41 +42,6 @@ export function PlanCard({ p, footer, selected, onClick }: { p: PlanView; footer
                 <span className="text-sm text-muted">{t("packages.currency")}</span>
               </div>
               <div className="text-xs text-muted">{t("plans.estimate")}</div>
-            </div>
-          )}
-
-          <ul className="mt-4 space-y-2">
-            {includes.map((f) => (
-              <li key={f} className="flex items-start gap-2 text-sm text-ink">
-                <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-success" />
-                {f}
-              </li>
-            ))}
-          </ul>
-
-          {p.extras.length > 0 && (
-            <div className="mt-4 rounded-xl bg-lightblue/60 p-3">
-              <div className="mb-2 text-xs font-bold text-navy">{t("plans.extras")}</div>
-              <ul className="space-y-2">
-                {p.extras.map((e) => (
-                  <li key={e.id} className="flex items-start gap-2 text-sm text-ink">
-                    <Plus className="mt-0.5 h-4 w-4 shrink-0 text-medblue" />
-                    <span className="flex-1">
-                      <span className="text-xs font-bold text-muted">{ar ? e.whoAr : e.whoEn} — </span>
-                      {ar ? e.labelAr : e.labelEn}
-                    </span>
-                    <span className="shrink-0 text-xs font-bold text-medblue-dark">
-                      {e.priceEgp === null ? t("plans.centerPrice") : `+${e.priceEgp} ${t("packages.currency")}`}
-                    </span>
-                  </li>
-                ))}
-              </ul>
-              {p.totalWithExtrasEgp !== null && (
-                <div className="mt-3 flex items-center justify-between border-t border-line pt-2 text-sm font-bold text-navy">
-                  <span>{t("plans.totalWithExtras")}</span>
-                  <span>{p.totalWithExtrasEgp} {t("packages.currency")}</span>
-                </div>
-              )}
             </div>
           )}
 
@@ -117,12 +80,6 @@ export function PlanSections({ plans, renderFooter, selectedKey, onSelect }: {
           <p className="mb-4 mt-1 text-sm text-muted">{t("plans.followSub")}</p>
           <div className="grid gap-5 md:grid-cols-2 lg:grid-cols-3">
             {follow.map(card)}
-            <Card className="h-full">
-              <CardContent className="p-5">
-                <h3 className="text-lg font-bold text-navy">{t("plans.hepName")}</h3>
-                <p className="mt-2 text-sm text-muted">{t("plans.hepNoRepeat")}</p>
-              </CardContent>
-            </Card>
           </div>
         </div>
       )}
