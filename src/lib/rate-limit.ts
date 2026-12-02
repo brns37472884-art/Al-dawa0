@@ -19,6 +19,16 @@ function prune(now: number) {
   }
 }
 
+let lastDegradedLog = 0;
+/** في الإنتاج: تعطل Redis يُسجَّل بوضوح (مرة كل دقيقة) بدل أن يكون صامتًا */
+function warnDegraded(e: unknown) {
+  if (process.env.NODE_ENV !== "production") return;
+  const now = Date.now();
+  if (now - lastDegradedLog < 60_000) return;
+  lastDegradedLog = now;
+  console.error(`[RATE-LIMIT] Redis غير متاح — وضع متدهور: حد المعدل لكل نسخة فقط (غير مشترك). ${e instanceof Error ? e.message : e}`);
+}
+
 /** true = مسموح، false = تجاوز الحد */
 export async function rateLimit(key: string, max: number, windowMs: number): Promise<boolean> {
   const now = Date.now();
@@ -33,9 +43,12 @@ export async function rateLimit(key: string, max: number, windowMs: number): Pro
       const res = await pipe.exec();
       const n = Number(res?.[0]?.[1] ?? 1);
       return n <= max;
-    } catch {
-      /* فشل عابر → الذاكرة */
+    } catch (e) {
+      warnDegraded(e);
+      /* فشل Redis → عدّاد الذاكرة لكل نسخة (أضعف من المشترك): وضع متدهور معلَن في اللوج و/api/ready */
     }
+  } else if (process.env.NODE_ENV === "production") {
+    warnDegraded(new Error("redis client unavailable"));
   }
   const b = buckets.get(key);
   if (!b || b.reset < now) {

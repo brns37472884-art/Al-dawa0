@@ -324,6 +324,7 @@ export const ar = {
   "auth.noAccount": "ليس لديك حساب؟ أنشئ حسابًا",
   "auth.demoAccounts": "حسابات تجريبية (وضع DEMO_MODE فقط)",
   "auth.err.INVALID_CREDENTIALS": "البريد الإلكتروني أو كلمة المرور غير صحيحة",
+  "auth.err.EMAIL_SEND_FAILED": "تعذر إرسال رمز التحقق الآن. حاول لاحقًا أو تواصل مع الدعم.",
   "auth.err.EMAIL_EXISTS": "هذا البريد مسجل بالفعل",
   "auth.err.PHONE_EXISTS": "رقم الموبايل مسجل بالفعل",
   "auth.err.INVALID_PHONE": "رقم الموبايل غير صحيح — اكتبه مثل 01xxxxxxxxx",

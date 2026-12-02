@@ -7,7 +7,7 @@ export default defineConfig({
     environment: "node",
     include: ["tests/unit/**/*.test.ts"],
     testTimeout: 15000,
-    passWithNoTests: true,
+    passWithNoTests: false, // npm test يفشل لو لا توجد اختبارات فعلية
   },
   resolve: {
     alias: { "@": path.resolve(__dirname, "./src") },

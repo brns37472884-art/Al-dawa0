@@ -56,7 +56,7 @@ export default function HomePage() {
   const { t } = useLang();
 
   const problems = [1, 2, 3, 4].map((i) => ({ t: t(`home.problem.${i}t`), b: t(`home.problem.${i}b`) }));
-  const solutions = [1, 2, 3, 4, 5].map((i) => ({ t: t(`home.solution.${i}t`), b: t(`home.solution.${i}b`) }));
+  const solutions = [1, 2, 3, 4].map((i) => ({ t: t(`home.solution.${i}t`), b: t(`home.solution.${i}b`) }));
   const steps = [1, 2, 3, 4, 5].map((i) => ({ t: t(`home.step${i}t`), b: t(`home.step${i}b`) }));
   const security = [1, 2, 3, 4].map((i) => ({ t: t(`home.security.${i}t`), b: t(`home.security.${i}b`) }));
   const stepIcons = [FolderHeart, ListChecks, Building2, FileCheck2, Stethoscope];

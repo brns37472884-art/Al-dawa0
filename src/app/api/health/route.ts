@@ -1,7 +1,9 @@
-import { db } from "@/lib/db";
 import { isProdEnv } from "@/env";
 
-/** GET /api/health — للإدارة: حالة العملية والمزود */
+/**
+ * GET /api/health — Liveness: العملية حيّة فقط (لا قاعدة ولا Redis).
+ * فحص الجاهزية (Readiness) في /api/ready.
+ */
 export async function GET() {
   let aiProvider = "builtin";
   if (process.env.EXTERNAL_AI_ENABLED === "true" && process.env.EXTERNAL_AI_API_KEY) {
@@ -14,5 +16,3 @@ export async function GET() {
     uptimeSec: Math.floor(process.uptime()),
   });
 }
-
-void db;

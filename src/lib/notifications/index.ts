@@ -35,25 +35,54 @@ const TEMPLATES: Record<OutboundMessage["template"], Record<"ar" | "en", string>
   },
 };
 
-async function sendViaSms(to: string, text: string): Promise<boolean> {
-  const provider = process.env.SMS_PROVIDER || "mock";
-  if (provider === "mock") {
-    console.log(`[SMS:mock] to=${maskPhone(to)} :: ${text}`);
-    return true;
-  }
-  // TODO(production): استبدل باستدعاء مزود SMS المتعاقد عليه — المتغيرات في .env فقط
-  console.log(`[SMS:${provider}] (غير مفعّل بعد) to=${maskPhone(to)}`);
-  return false;
-}
+/** نتيجة محاولة الإرسال — تفصل بين "غير مربوط" و"فشل" و"قبل المزود الرسالة" */
+export type DeliveryStatus = "DELIVERED" | "NOT_CONFIGURED" | "FAILED";
 
-async function sendViaWhatsapp(to: string, text: string): Promise<boolean> {
-  const provider = process.env.WHATSAPP_PROVIDER || "mock";
+const IS_PROD = process.env.NODE_ENV === "production";
+
+/**
+ * طبقة تكامل المزودين. المزودون المدعومون:
+ *  - mock: للتطوير فقط (في الإنتاج يُعدّ "غير مربوط" ولا يُسجَّل كأنه أُرسل).
+ *  - webhook: POST JSON {channel,to,text} إلى <PREFIX>_WEBHOOK_URL (+ Authorization: Bearer <PREFIX>_WEBHOOK_TOKEN اختياري).
+ *    أي مزود حقيقي يُربط عبر بوابة وسيطة بلا تغيير في منطق المنصة.
+ * PREFIX = SMS أو WHATSAPP، واختيار المزود من <PREFIX>_PROVIDER.
+ */
+async function deliver(prefix: "SMS" | "WHATSAPP", to: string, text: string): Promise<DeliveryStatus> {
+  const provider = (process.env[`${prefix}_PROVIDER`] || "mock").toLowerCase();
   if (provider === "mock") {
-    console.log(`[WhatsApp:mock] to=${maskPhone(to)} :: ${text}`);
-    return true;
+    if (IS_PROD) {
+      console.error(`[${prefix}] المزود غير مضبوط في الإنتاج — لم تُرسل الرسالة إلى ${maskPhone(to)}`);
+      return "NOT_CONFIGURED";
+    }
+    console.log(`[${prefix}:mock] to=${maskPhone(to)} :: ${text}`);
+    return "DELIVERED";
   }
-  console.log(`[WhatsApp:${provider}] (غير مفعّل بعد) to=${maskPhone(to)}`);
-  return false;
+  if (provider === "webhook") {
+    const url = (process.env[`${prefix}_WEBHOOK_URL`] || "").trim();
+    if (!url) {
+      console.error(`[${prefix}] ${prefix}_WEBHOOK_URL غير مضبوط`);
+      return "NOT_CONFIGURED";
+    }
+    try {
+      const token = (process.env[`${prefix}_WEBHOOK_TOKEN`] || "").trim();
+      const res = await fetch(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+        body: JSON.stringify({ channel: prefix, to, text }),
+        signal: AbortSignal.timeout(10_000),
+      });
+      if (!res.ok) {
+        console.error(`[${prefix}] المزود رفض الطلب HTTP ${res.status} (to=${maskPhone(to)})`);
+        return "FAILED";
+      }
+      return "DELIVERED";
+    } catch (e) {
+      console.error(`[${prefix}] فشل الاتصال بالمزود (to=${maskPhone(to)}): ${e instanceof Error ? e.message : e}`);
+      return "FAILED";
+    }
+  }
+  console.error(`[${prefix}] مزود غير معروف: ${provider}`);
+  return "NOT_CONFIGURED";
 }
 
 export async function hasNotificationsConsent(userId: string): Promise<boolean> {
@@ -69,11 +98,13 @@ export async function sendOutbound(msg: OutboundMessage, opts?: { userId?: strin
   }
   let text = TEMPLATES[msg.template][lang];
   if (opts?.link) text = text.replace("{link}", opts.link);
-  const ok = msg.channel === "SMS" ? await sendViaSms(msg.to, text) : await sendViaWhatsapp(msg.to, text);
-  await logAudit("OUTBOUND_SENT", {
+  const status = await deliver(msg.channel === "SMS" ? "SMS" : "WHATSAPP", msg.to, text);
+  const ok = status === "DELIVERED";
+  // الحدث يعكس الحقيقة: لا نسجّل "أُرسلت" لو المزود غير مربوط أو فشل
+  await logAudit(ok ? "OUTBOUND_DELIVERED" : status === "FAILED" ? "OUTBOUND_FAILED" : "OUTBOUND_NOT_CONFIGURED", {
     actorUserId: opts?.userId ?? null,
     entityType: "Notification",
-    meta: { channel: msg.channel, template: msg.template, ok, to: maskPhone(msg.to) },
+    meta: { channel: msg.channel, template: msg.template, status, to: maskPhone(msg.to) },
   });
   return ok;
 }

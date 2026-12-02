@@ -55,7 +55,8 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ action: st
     const code = String(crypto.randomInt(100000, 1000000));
     await kvSet(`otp:${email}`, JSON.stringify({ h: hashCode(code), tries: 0 }), 10 * 60 * 1000);
     const sent = await sendOtpEmail(email, code);
-    await logAudit("OTP_SENT", { req, meta: { email, sent } });
+    await logAudit(sent ? "OTP_SENT" : "OTP_SEND_FAILED", { req, meta: { email, sent } });
+    if (!sent && !demo) return jsonError("EMAIL_SEND_FAILED", 502); // لا نقول للمستخدم إن الرمز أُرسل وهو لم يُرسل
     return jsonOk({ sent: true, ...(demo ? { demoCode: code } : {}) });
   }
 
@@ -168,6 +169,7 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ action: st
       await kvSet(`mfa:${email}`, JSON.stringify({ h: hashCode(code), tries: 0 }), 10 * 60 * 1000);
       const sent = await sendMfaEmail(email, code);
       await logAudit("MFA_INITIATED", { req, actorUserId: user.id, actorRole: user.role, meta: { emailSent: sent } });
+      if (!sent && !demo) return jsonError("EMAIL_SEND_FAILED", 502);
       return jsonOk({ mfaRequired: true, ...(demo ? { demoCode: code } : {}) });
     }
     await db.user.update({ where: { id: user.id }, data: { lastLoginAt: new Date() } });

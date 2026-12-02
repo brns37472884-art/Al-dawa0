@@ -319,6 +319,7 @@ export const en: Record<DictKey, string> = {
   "auth.noAccount": "No account? Create one",
   "auth.demoAccounts": "Demo accounts (DEMO_MODE only)",
   "auth.err.INVALID_CREDENTIALS": "Wrong email or password",
+  "auth.err.EMAIL_SEND_FAILED": "Could not send the verification code right now. Try later or contact support.",
   "auth.err.EMAIL_EXISTS": "This email is already registered",
   "auth.err.PHONE_EXISTS": "This mobile number is already registered",
   "auth.err.INVALID_PHONE": "Invalid mobile number — use 01xxxxxxxxx",

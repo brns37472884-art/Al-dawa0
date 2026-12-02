@@ -46,6 +46,11 @@ export async function sendEmail(to: string, subject: string, text: string): Prom
   try {
     const t = getTransporter();
     if (!t) {
+      if (process.env.NODE_ENV === "production") {
+        // لا نُظهر أن الرسالة أُرسلت وSMTP غير مضبوط
+        console.error(`[EMAIL] SMTP غير مضبوط — لم تُرسل رسالة إلى ${maskEmail(to)}`);
+        return false;
+      }
       console.log(`[EMAIL:mock] to=${maskEmail(to)} :: ${subject}`);
       return true;
     }
