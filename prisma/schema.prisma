@@ -61,6 +61,10 @@ model User {
   // إبطال فوري لكل الرموز عند الخروج/التعليق/تغيير الدور — أي زيادة تُقطع الجلسات القديمة
   tokenVersion    Int       @default(0)
   lastLoginAt     DateTime?
+  // TOTP للحسابات المهنية — السر مشفّر AES-GCM، لا يُخزَّن صريحًا
+  totpSecretEnc   String?
+  totpEnabledAt   DateTime?
+  totpRecoveryCodes TotpRecoveryCode[]
   createdAt       DateTime  @default(now())
   updatedAt       DateTime  @updatedAt
 
@@ -86,6 +90,17 @@ model User {
 
   @@index([labId])
   @@index([role, isActive])
+}
+
+model TotpRecoveryCode {
+  id        String    @id @default(cuid())
+  userId    String
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  codeHash  String
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  @@index([userId, usedAt])
 }
 
 model PatientProfile {

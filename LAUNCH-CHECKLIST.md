@@ -10,7 +10,6 @@
 | `NODE_ENV` | `production` |
 | `PUBLIC_BASE_URL` | رابط الموقع النهائي بدون `/` في الآخر |
 | `ADMIN_EMAIL` / `ADMIN_PASSWORD` | حساب الأدمن (كلمة سر قوية 12+) |
-| `EMAIL_VERIFICATION_REQUIRED` | `false` (حتى يتظبط SMTP) |
 | `TRUSTED_PROXY` | `true` |
 
 نفس `DATABASE_URL` و`REDIS_URL` و`JWT_SECRET` و`LAB_ENC_KEY` و`S3_*` لازم تتحط في خدمة الـ worker كمان.
@@ -32,5 +31,4 @@
 - [ ] فعّل Backups لقاعدة Postgres.
 
 ## 4) لاحقاً
-- SMTP (Resend/Brevo) ثم `MFA_EMAIL_REQUIRED` و`EMAIL_VERIFICATION_REQUIRED=true`.
 - دومين خاص بدل `up.railway.app`.

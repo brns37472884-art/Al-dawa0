@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { useLang } from "@/lib/i18n";
 import { roleHome, useSession } from "@/hooks/use-session";
@@ -36,7 +36,10 @@ export function LoginPage() {
   const [password, setPassword] = useState("");
   const [mfaRequired, setMfaRequired] = useState(false);
   const [mfaCode, setMfaCode] = useState("");
-  const [demoCode, setDemoCode] = useState<string | null>(null);
+  const [challenge, setChallenge] = useState("");
+  const [enroll, setEnroll] = useState<{ secret: string; otpauthUri: string } | null>(null);
+  const [recoveryCodes, setRecoveryCodes] = useState<string[] | null>(null);
+  const [afterRole, setAfterRole] = useState<string | undefined>();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
 
@@ -45,10 +48,11 @@ export function LoginPage() {
     setBusy(true);
     setError("");
     try {
-      const d = await api<{ mfaRequired?: boolean; demoCode?: string; user?: { role: string } }>("/api/auth/login", { body: { email, password } });
-      if (d.mfaRequired) {
+      const d = await api<{ mfaRequired?: boolean; mfaEnrollRequired?: boolean; challenge?: string; user?: { role: string } }>("/api/auth/login", { body: { email, password } });
+      if (d.mfaRequired && d.challenge) {
+        setChallenge(d.challenge);
         setMfaRequired(true);
-        setDemoCode(d.demoCode ?? null);
+        if (d.mfaEnrollRequired) setEnroll(await api("/api/auth/totp-setup", { body: { challenge: d.challenge } }));
         return;
       }
       // مهم: SessionProvider يحمّل الجلسة مرة واحدة عند فتح الموقع (قبل الدخول)، فبدون refresh()
@@ -67,8 +71,17 @@ export function LoginPage() {
     setBusy(true);
     setError("");
     try {
-      const d = await api<{ user?: { role: string } }>("/api/auth/mfa-verify", { body: { email, code: mfaCode } });
+      const d = await api<{ user?: { role: string }; recoveryCodes?: string[] }>(
+        enroll ? "/api/auth/totp-enable" : "/api/auth/mfa-verify",
+        { body: { challenge, code: mfaCode } },
+      );
       await refresh();
+      if (d.recoveryCodes) {
+        // تُعرض مرة واحدة فقط — لا ننتقل قبل أن يحفظها المستخدم
+        setAfterRole(d.user?.role);
+        setRecoveryCodes(d.recoveryCodes);
+        return;
+      }
       router.replace(afterAuthPath(d.user?.role));
     } catch (err) {
       setError(err instanceof ApiError ? err.code : "ERROR");
@@ -85,13 +98,15 @@ export function LoginPage() {
           <CardContent className="p-6">
             <h1 className="text-xl font-extrabold text-navy">{mfaRequired ? t("auth.mfaTitle") : t("auth.loginTitle")}</h1>
             <p className="mt-1 text-sm text-muted">{mfaRequired ? t("auth.mfaSub") : t("auth.loginSub")}</p>
-            {demoCode && (
-              <div className="mt-3 rounded-xl border border-dashed border-medblue bg-lightblue p-3 text-center">
-                <div dir="ltr" className="text-2xl font-extrabold tracking-[0.3em] text-medblue-dark">{demoCode}</div>
-                <p className="mt-1 text-[11px] text-muted">{t("auth.demoCodeNote")}</p>
+            {recoveryCodes ? (
+              <div className="mt-5 space-y-4">
+                <p className="text-sm text-ink">{t("auth.recoveryNote")}</p>
+                <div dir="ltr" className="grid grid-cols-2 gap-2 rounded-xl border border-line bg-lightblue p-3 text-center font-mono text-sm font-bold">
+                  {recoveryCodes.map((c) => <span key={c}>{c}</span>)}
+                </div>
+                <Button type="button" className="w-full" onClick={() => router.replace(afterAuthPath(afterRole))}>{t("auth.recoverySaved")}</Button>
               </div>
-            )}
-            {!mfaRequired ? (
+            ) : !mfaRequired ? (
               <form onSubmit={submit} className="mt-5 space-y-4">
                 <div><Label htmlFor="l-email">{t("auth.email")}</Label><Input id="l-email" type="email" dir="ltr" required value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="email" /></div>
                 <div><Label htmlFor="l-pass">{t("auth.password")}</Label><Input id="l-pass" type="password" required value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" /></div>
@@ -102,9 +117,20 @@ export function LoginPage() {
               </form>
             ) : (
               <form onSubmit={submitMfa} className="mt-5 space-y-4">
-                <div><Label htmlFor="l-otp">{t("auth.otpLabel")}</Label><Input id="l-otp" dir="ltr" inputMode="numeric" maxLength={6} required className="text-center text-xl tracking-[0.4em]" value={mfaCode} onChange={(e) => setMfaCode(e.target.value.replace(/\D/g, ""))} /></div>
+                {enroll && (
+                  <div className="space-y-2 rounded-xl border border-line bg-lightblue p-3 text-sm">
+                    <p>{t("auth.totpEnrollNote")}</p>
+                    <p dir="ltr" className="break-all text-center font-mono text-base font-extrabold tracking-wider">{enroll.secret}</p>
+                    <a href={enroll.otpauthUri} className="block text-center text-xs font-bold text-medblue hover:underline">{t("auth.totpOpenApp")}</a>
+                  </div>
+                )}
+                <div>
+                  <Label htmlFor="l-otp">{t("auth.totpLabel")}</Label>
+                  <Input id="l-otp" dir="ltr" required autoComplete="one-time-code" className="text-center text-xl tracking-[0.3em]" value={mfaCode} onChange={(e) => setMfaCode(enroll ? e.target.value.replace(/\D/g, "") : e.target.value)} />
+                  {!enroll && <p className="mt-1 text-xs text-muted">{t("auth.totpRecoveryHint")}</p>}
+                </div>
                 {error && <ErrMsg code={error} />}
-                <Button type="submit" disabled={busy || mfaCode.length !== 6} className="w-full">{t("auth.mfaVerify")}</Button>
+                <Button type="submit" disabled={busy || (enroll ? mfaCode.length !== 6 : mfaCode.trim().length < 6)} className="w-full">{t("auth.mfaVerify")}</Button>
               </form>
             )}
           </CardContent>
@@ -124,32 +150,12 @@ export function RegisterPage() {
   const [step, setStep] = useState(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [demoCode, setDemoCode] = useState<string | null>(null);
-  // التحقق من البريد عند التسجيل مفتاح تشغيل من السيرفر (EMAIL_VERIFICATION_REQUIRED) — الافتراضي مُعطَّل
-  const [needOtp, setNeedOtp] = useState(false);
-  useEffect(() => {
-    api<{ emailVerificationRequired?: boolean }>("/api/config").then((c) => setNeedOtp(c.emailVerificationRequired === true)).catch(() => {});
-  }, []);
-
   const [f, setF] = useState({
-    fullName: "", email: "", phone: "", password: "", confirmPassword: "", otp: "",
+    fullName: "", email: "", phone: "", password: "", confirmPassword: "",
     dob: "", gender: "", gov: "سوهاج", city: "", emergency: "",
     cData: false, cAI: false, cDoctor: false, cLab: false, cNotif: false,
   });
   const set = (k: keyof typeof f, v: string | boolean) => setF((p) => ({ ...p, [k]: v }));
-
-  const sendOtp = async () => {
-    setBusy(true);
-    setError("");
-    try {
-      const d = await api<{ demoCode?: string }>("/api/auth/otp-send", { body: { email: f.email } });
-      setDemoCode(d.demoCode ?? null);
-    } catch (err) {
-      setError(err instanceof ApiError ? err.code : "ERROR");
-    } finally {
-      setBusy(false);
-    }
-  };
 
   const next1 = (e: React.FormEvent) => {
     e.preventDefault();
@@ -175,7 +181,6 @@ export function RegisterPage() {
         body: {
           fullName: f.fullName, email: f.email, phone: f.phone, password: f.password,
           dob: f.dob, gender: f.gender, gov: f.gov, city: f.city, emergencyContact: f.emergency,
-          otp: needOtp ? f.otp : "",
           consents: { data: f.cData, ai: f.cAI, doctor: f.cDoctor, labShare: f.cLab, notifications: f.cNotif },
         },
       });
@@ -209,18 +214,8 @@ export function RegisterPage() {
                 <div><Label htmlFor="r-name">{t("auth.fullName")}</Label><Input id="r-name" required value={f.fullName} onChange={(e) => set("fullName", e.target.value)} /></div>
                 <div>
                   <Label htmlFor="r-email">{t("auth.email")}</Label>
-                  <div className="flex gap-2">
-                    <Input id="r-email" type="email" dir="ltr" required value={f.email} onChange={(e) => set("email", e.target.value)} />
-                    {needOtp && <Button type="button" variant="soft" disabled={busy || !f.email} onClick={sendOtp}>{t("auth.sendOtp")}</Button>}
-                  </div>
-                  {needOtp && demoCode && (
-                    <div className="mt-2 rounded-xl border border-dashed border-medblue bg-lightblue p-2.5 text-center">
-                      <span dir="ltr" className="text-xl font-extrabold tracking-[0.3em] text-medblue-dark">{demoCode}</span>
-                      <span className="ms-3 text-[11px] text-muted">{t("auth.demoCodeNote")}</span>
-                    </div>
-                  )}
+                  <Input id="r-email" type="email" dir="ltr" required value={f.email} onChange={(e) => set("email", e.target.value)} autoComplete="email" />
                 </div>
-                {needOtp && <div><Label htmlFor="r-otp">{t("auth.otpLabel")}</Label><Input id="r-otp" dir="ltr" inputMode="numeric" maxLength={6} required value={f.otp} onChange={(e) => set("otp", e.target.value.replace(/\D/g, ""))} className="text-center text-lg tracking-[0.4em]" /></div>}
                 <div><Label htmlFor="r-phone">{t("auth.phone")}</Label><Input id="r-phone" dir="ltr" inputMode="numeric" placeholder="01xxxxxxxxx" required value={f.phone} onChange={(e) => set("phone", e.target.value)} /><p className="mt-1 text-xs text-muted">{t("auth.phoneHint")}</p></div>
                 <div className="grid grid-cols-2 gap-3">
                   <div><Label htmlFor="r-pass">{t("auth.password")}</Label><Input id="r-pass" type="password" required value={f.password} onChange={(e) => set("password", e.target.value)} /></div>
@@ -282,12 +277,9 @@ export function RegisterPage() {
                 {error && <ErrMsg code={error} />}
                 <div className="flex gap-2 pt-2">
                   <Button type="button" variant="outline" className="flex-1" onClick={() => setStep(1)}>{t("common.back")}</Button>
-                  <Button type="submit" className="flex-1" disabled={busy || !(f.cData && f.cAI && f.cDoctor && f.cLab) || (needOtp && f.otp.length !== 6)}>{t("auth.createAccount")}</Button>
+                  <Button type="submit" className="flex-1" disabled={busy || !(f.cData && f.cAI && f.cDoctor && f.cLab)}>{t("auth.createAccount")}</Button>
                 </div>
               </form>
-            )}
-            {needOtp && demoCode && (
-              <p className="mt-4 flex items-center gap-1.5 text-[11px] text-muted"><AlertCircle className="h-3.5 w-3.5" />{t("auth.demoAccounts")}</p>
             )}
           </CardContent>
         </Card>

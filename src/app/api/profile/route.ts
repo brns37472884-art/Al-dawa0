@@ -99,7 +99,7 @@ export async function PUT(req: NextRequest) {
     if (!phone) return jsonError("INVALID_PHONE", 400);
     const dupe = await db.user.findFirst({ where: { phone, id: { not: user.id } } });
     if (dupe) return jsonError("PHONE_EXISTS", 409);
-    await db.user.update({ where: { id: user.id }, data: { phone, phoneVerifiedAt: new Date() } });
+    await db.user.update({ where: { id: user.id }, data: { phone, phoneVerifiedAt: null } });
   }
   if (body.fullName !== undefined) {
     const fullName = String(body.fullName).trim().slice(0, 120);
