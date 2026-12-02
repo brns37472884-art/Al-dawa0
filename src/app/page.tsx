@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useState } from "react";
 import { useLang } from "@/lib/i18n";
+import { useSession } from "@/hooks/use-session";
 import { Navbar, Footer } from "@/components/layout/public-chrome";
 import { Button, Badge, Card, CardContent } from "@/components/ui/core";
 import { api } from "@/lib/api";
@@ -9,6 +10,7 @@ import { ArrowLeft, ShieldCheck, Activity, Stethoscope, FileSearch, FolderHeart,
 
 function Packages() {
   const { t } = useLang();
+  const { user } = useSession();
   const [plans, setPlans] = useState<PlanView[] | null>(null);
 
   useEffect(() => {
@@ -38,7 +40,7 @@ function Packages() {
             renderFooter={(p) =>
               p.priceEgp !== null ? (
                 <Button asChild className="w-full">
-                  <a href={`/app/subscription?plan=${encodeURIComponent(p.key)}`}>{t("plans.choose")}</a>
+                  <a href={user ? `/app/subscription?plan=${encodeURIComponent(p.key)}` : `/register?plan=${encodeURIComponent(p.key)}`}>{t("plans.choose")}</a>
                 </Button>
               ) : null
             }

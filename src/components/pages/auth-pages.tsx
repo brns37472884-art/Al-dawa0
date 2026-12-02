@@ -20,6 +20,14 @@ function ErrMsg({ code }: { code: string }) {
   return <p className="rounded-lg bg-urgent/10 p-2.5 text-sm text-urgent">{key ? t(key) : t("common.error")}</p>;
 }
 
+/** بعد الدخول/التسجيل: لو جاي من زر «اشترك» في باقة (?plan=KEY) يروح لصفحة الاشتراك بنفس الباقة */
+function afterAuthPath(role: string | undefined): string {
+  const home = roleHome(role);
+  if (home !== "/app" || typeof window === "undefined") return home;
+  const plan = new URLSearchParams(window.location.search).get("plan") ?? "";
+  return /^[A-Z_]{2,20}$/.test(plan) ? `/app/subscription?plan=${plan}` : home;
+}
+
 export function LoginPage() {
   const { t, lang } = useLang();
   const router = useRouter();
@@ -46,7 +54,7 @@ export function LoginPage() {
       // مهم: SessionProvider يحمّل الجلسة مرة واحدة عند فتح الموقع (قبل الدخول)، فبدون refresh()
       // تبقى user=null وتعيدك لوحة التحكم إلى /login فورًا رغم نجاح الدخول.
       await refresh();
-      router.replace(roleHome(d.user?.role));
+      router.replace(afterAuthPath(d.user?.role));
     } catch (err) {
       setError(err instanceof ApiError ? err.code : "ERROR");
     } finally {
@@ -61,7 +69,7 @@ export function LoginPage() {
     try {
       const d = await api<{ user?: { role: string } }>("/api/auth/mfa-verify", { body: { email, code: mfaCode } });
       await refresh();
-      router.replace(roleHome(d.user?.role));
+      router.replace(afterAuthPath(d.user?.role));
     } catch (err) {
       setError(err instanceof ApiError ? err.code : "ERROR");
     } finally {
@@ -172,7 +180,7 @@ export function RegisterPage() {
         },
       });
       await refresh(); // نفس سبب الدخول: حدّث الجلسة قبل فتح /app
-      router.replace("/app");
+      router.replace(afterAuthPath("PATIENT"));
     } catch (err) {
       setError(err instanceof ApiError ? err.code : "ERROR");
       setBusy(false);
