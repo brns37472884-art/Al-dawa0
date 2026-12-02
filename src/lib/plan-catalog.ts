@@ -3,8 +3,9 @@
  * أما الأسعار فمن إعدادات النظام (SystemSetting) القابلة للتعديل من لوحة الأدمن — لا أرقام مكتوبة في الواجهة.
  *
  * السعر = سعر التحاليل + أتعاب الطبيب (100) + رسوم المنصة (60).
- * مهم: ملف بلا imports من "@/" كي يعمل داخل scripts/ بـ tsx.
+ * مهم: ملف بلا imports من "@/" كي يعمل داخل scripts/ بـ tsx (الاستيراد الوحيد type-only من @prisma/client).
  */
+import type { PrismaClient } from "@prisma/client";
 
 export type PlanKind = "AGE" | "DOCTOR_ONLY" | "FOLLOWUP" | "INTERNAL";
 export type ExtraId = "PAP" | "PAP_HPV" | "MAMMO" | "LDCT" | "PSA";
@@ -193,22 +194,12 @@ export function planPrice(key: string, s: PlanSettings): number | null {
   return p ? buildPlanView(p, s).priceEgp : null;
 }
 
-/** عميل Prisma أدنى مطلوب للمزامنة (يعمل مع أي PrismaClient) */
-interface SyncClient {
-  // صيغة method (وليست property) عمدًا: مقارنة المعاملات bivariant فيقبل PrismaClient الحقيقي
-  systemSetting: { findMany(): Promise<Array<{ key: string; value: string }>> };
-  plan: {
-    upsert(args: { where: { key: string }; create: Record<string, unknown>; update: Record<string, unknown> }): Promise<unknown>;
-    deleteMany(args: { where: { key: { in: string[] } } }): Promise<unknown>;
-  };
-}
-
 /**
  * يضمن وجود صفوف الباقات الجديدة، يحذف القديمة (PLUS/FAMILY)، ويحدّث السعر المخزّن.
  * لا يمسّ isApproved/isActive لباقة موجودة — اعتماد الأدمن يبقى كما هو.
  * الباقات الجديدة تبدأ غير معتمدة (لا تظهر للعملاء حتى يعتمدها الأدمن).
  */
-export async function syncPlans(db: SyncClient): Promise<void> {
+export async function syncPlans(db: PrismaClient): Promise<void> {
   const s = settingsFromRows(await db.systemSetting.findMany());
   await db.plan.deleteMany({ where: { key: { in: LEGACY_PLAN_KEYS } } });
   for (const p of PLAN_CATALOG) {

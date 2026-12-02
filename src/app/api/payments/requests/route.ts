@@ -60,7 +60,7 @@ export async function POST(req: NextRequest) {
   if (price === null || price <= 0) return jsonError("INVALID_PLAN", 400);
 
   // الباقة العمرية: لو تاريخ الميلاد معروف لازم يطابق الفئة
-  const me = await db.user.findUnique({ where: { id: user.id }, select: { dateOfBirth: true } });
+  const me = await db.patientProfile.findUnique({ where: { userId: user.id }, select: { dateOfBirth: true } });
   if (plan.kind === "AGE" && me?.dateOfBirth) {
     const now = new Date();
     let age = now.getFullYear() - me.dateOfBirth.getFullYear();
