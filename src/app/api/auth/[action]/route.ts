@@ -1,63 +1,73 @@
 import { NextRequest } from "next/server";
-import crypto from "crypto";
 import { db } from "@/lib/db";
 import { isDemoMode } from "@/env";
 import {
   getSessionUser, jsonOk, jsonError, setSessionCookie, clearSessionCookie,
-  verifyPassword, dummyPasswordVerify, invalidateUserTokens,
+  verifyPassword, dummyPasswordVerify, hashPassword, invalidateUserTokens,
 } from "@/lib/auth";
-import { rateLimit, clientIp } from "@/lib/rate-limit";
-import { kvSet, kvGet, kvDel } from "@/lib/redis";
-import { hashCode, codeMatches } from "@/lib/crypto-file";
-import { sendOtpEmail, sendMfaEmail } from "@/lib/email";
+import { rateLimit, rateLimitReset, clientIp } from "@/lib/rate-limit";
+import { kvSet, kvGet } from "@/lib/redis";
 import { logAudit, readJson } from "@/lib/api-utils";
-import { emailVerificationRequired, mfaEmailRequired } from "@/lib/flags";
 import { normalizePhone, isStrongPassword, isValidEmail } from "@/lib/helpers";
+import {
+  generateTotpSecret, verifyTotp, otpauthUri, sealSecret, openSecret,
+  generateRecoveryCodes, hashRecovery, signChallenge, verifyChallenge,
+} from "@/lib/totp";
 
 /**
- * المصادقة — OTP بالبريد (3 أكواد/10 دقائق) + MFA بالبريد للحسابات المهنية.
- * بلا DEMO_MODE=true لا يظهر أي رمز على الشاشة إطلاقًا.
+ * المصادقة.
+ * - تسجيل المريض: بلا OTP بريد. emailVerifiedAt/phoneVerifiedAt يبقيان null (لا تحقق حقيقي).
+ * - الحسابات المهنية (ADMIN/LAB/LAB_SUPERVISOR/MEDICAL_OFFICER، والطبيب عند تفعيل mfaEnabled أو وجود TOTP):
+ *   TOTP بتطبيق مصادقة + رموز استرداد. بعد كلمة المرور يُصدَر رمز تحدٍّ قصير (ليس جلسة).
  */
 
-type Action = string;
+const MFA_ROLES = new Set(["LAB", "LAB_SUPERVISOR", "MEDICAL_OFFICER", "ADMIN"]);
 
-function emailValid(e: string): boolean {
-  return isValidEmail(e);
-}
-
-/** متطلبات MFA: DOCTOR (لو مفعّل) + LAB/LAB_SUPERVISOR + MEDICAL_OFFICER + ADMIN */
-async function needsMfa(role: string, userId: string): Promise<boolean> {
-  if (!mfaEmailRequired()) return false; // MFA_EMAIL_REQUIRED=false — مؤقتًا حتى ضبط مزود بريد
-  if (role === "LAB" || role === "LAB_SUPERVISOR" || role === "MEDICAL_OFFICER" || role === "ADMIN") return true;
-  if (role === "DOCTOR") {
-    const p = await db.doctorProfile.findUnique({ where: { userId } });
+async function needsMfa(user: { id: string; role: string; totpEnabledAt: Date | null }): Promise<boolean> {
+  if (user.totpEnabledAt) return true;
+  if (MFA_ROLES.has(user.role)) return true;
+  if (user.role === "DOCTOR") {
+    const p = await db.doctorProfile.findUnique({ where: { userId: user.id } });
     return !!p?.mfaEnabled;
   }
   return false;
 }
 
+type U = { id: string; email: string; fullName: string; role: string; tokenVersion: number; labId: string | null };
+
+async function finishLogin(req: NextRequest, user: U, action: string, demo: boolean) {
+  await db.user.update({ where: { id: user.id }, data: { lastLoginAt: new Date() } });
+  await logAudit(action, { req, actorUserId: user.id, actorRole: user.role });
+  const token = await setSessionCookie({ id: user.id, role: user.role, tokenVersion: user.tokenVersion, labId: user.labId });
+  return jsonOk({ user: { id: user.id, email: user.email, fullName: user.fullName, role: user.role, labId: user.labId }, ...(demo ? { sessionToken: token } : {}) });
+}
+
+/** يستهلك رمز استرداد واحدًا بشكل ذري (يمنع الاستخدام المزدوج) */
+async function consumeRecovery(userId: string, code: string): Promise<boolean> {
+  const r = await db.totpRecoveryCode.updateMany({
+    where: { userId, codeHash: hashRecovery(code), usedAt: null },
+    data: { usedAt: new Date() },
+  });
+  return r.count === 1;
+}
+
+/** يتحقق من TOTP مع منع إعادة استخدام نفس الخطوة الزمنية */
+async function checkTotp(userId: string, secret: string, code: string): Promise<boolean> {
+  const step = verifyTotp(secret, code);
+  if (step === null) return false;
+  const key = `totp-used:${userId}:${step}`;
+  if (await kvGet(key)) return false;
+  await kvSet(key, "1", 120_000);
+  return true;
+}
+
 export async function POST(req: NextRequest, ctx: { params: Promise<{ action: string }> }) {
-  const { action }: { action: Action } = await ctx.params;
+  const { action } = await ctx.params;
   const ip = clientIp(req);
   const demo = isDemoMode();
 
-  // ---------- otp-send ----------
-  if (action === "otp-send") {
-    const body = await readJson(req);
-    const email = String(body?.email ?? "").trim().toLowerCase();
-    if (!emailValid(email)) return jsonError("INVALID_EMAIL", 400);
-    const exists = await db.user.findUnique({ where: { email } });
-    if (exists) return jsonError("EMAIL_EXISTS", 409);
-    if (!(await rateLimit(`otp:${email}`, 3, 10 * 60 * 1000)) || !(await rateLimit(`otp-ip:${ip}`, 15, 60 * 60 * 1000))) {
-      await logAudit("OTP_RATE_LIMITED", { req, meta: { email } });
-      return jsonError("RATE_LIMITED", 429);
-    }
-    const code = String(crypto.randomInt(100000, 1000000));
-    await kvSet(`otp:${email}`, JSON.stringify({ h: hashCode(code), tries: 0 }), 10 * 60 * 1000);
-    const sent = await sendOtpEmail(email, code);
-    await logAudit("OTP_SENT", { req, meta: { email, sent } });
-    return jsonOk({ sent: true, ...(demo ? { demoCode: code } : {}) });
-  }
+  // otp-send أُلغي: لا تحقق بريد عند التسجيل
+  if (action === "otp-send") return jsonError("GONE", 410);
 
   // ---------- register ----------
   if (action === "register") {
@@ -73,35 +83,17 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ action: st
     const gov = String(body.gov ?? "").trim().slice(0, 80) || null;
     const city = String(body.city ?? "").trim().slice(0, 80) || null;
     const emergencyContact = String(body.emergencyContact ?? "").trim().slice(0, 40) || null;
-    const otp = String(body.otp ?? "").trim();
     const consents = (body.consents ?? {}) as Record<string, unknown>;
 
     if (!fullName || fullName.length < 3 || fullName.length > 120) return jsonError("INVALID_NAME", 400);
-    if (!emailValid(email)) return jsonError("INVALID_EMAIL", 400);
+    if (!isValidEmail(email)) return jsonError("INVALID_EMAIL", 400);
     if (!phone) return jsonError("INVALID_PHONE", 400);
     if (!isStrongPassword(password)) return jsonError("WEAK_PASSWORD", 400);
     if (gender !== "MALE" && gender !== "FEMALE") return jsonError("INVALID_GENDER", 400);
-    const verifyEmail = emailVerificationRequired(); // EMAIL_VERIFICATION_REQUIRED — الافتراضي false
-    if (verifyEmail && !otp) return jsonError("OTP_MISSING", 400);
 
     const dob = dobRaw ? new Date(dobRaw) : null;
     if (!dob || Number.isNaN(dob.getTime()) || dob.getTime() > Date.now() || dob.getTime() < new Date("1900-01-01").getTime()) {
       return jsonError("INVALID_DOB", 400);
-    }
-
-    if (verifyEmail) {
-      const rec = await kvGet(`otp:${email}`);
-      if (!rec) return jsonError("OTP_EXPIRED", 401);
-      const parsed = JSON.parse(rec) as { h: string; tries: number };
-      if (parsed.tries >= 5) {
-        await kvDel(`otp:${email}`);
-        return jsonError("OTP_EXPIRED", 429);
-      }
-      if (!codeMatches(otp, parsed.h)) {
-        parsed.tries += 1;
-        await kvSet(`otp:${email}`, JSON.stringify(parsed), 10 * 60 * 1000);
-        return jsonError("OTP_INVALID", 401);
-      }
     }
 
     for (const c of ["data", "ai", "doctor", "labShare"]) {
@@ -114,15 +106,9 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ action: st
           data: {
             email,
             phone,
-            passwordHash: await (async () => {
-              const salt = crypto.randomBytes(16).toString("hex");
-              const key = await new Promise<Buffer>((res, rej) => crypto.scrypt(password, salt, 64, (e, k) => (e ? rej(e) : res(k))));
-              return `${salt}:${key.toString("hex")}`;
-            })(),
+            passwordHash: await hashPassword(password),
             fullName,
             role: "PATIENT",
-            phoneVerifiedAt: new Date(),
-            emailVerifiedAt: verifyEmail ? new Date() : null,
             patientProfile: { create: { dateOfBirth: dob, gender, gov, city, emergencyContact } },
             subscriptions: {
               create: { planKey: "FREE", status: "ACTIVE" },
@@ -135,14 +121,17 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ action: st
         }
         return u;
       });
-      if (verifyEmail) await kvDel(`otp:${email}`);
       await logAudit("REGISTER", { req, actorUserId: user.id, actorRole: "PATIENT" });
       const token = await setSessionCookie({ id: user.id, role: user.role, tokenVersion: user.tokenVersion, labId: user.labId });
       return jsonOk({ user: { id: user.id, email: user.email, fullName: user.fullName, role: user.role }, ...(demo ? { sessionToken: token } : {}) });
     } catch (e: unknown) {
-      const msg = e instanceof Error ? e.message : "";
-      if (msg.includes("User_email_key")) return jsonError("EMAIL_EXISTS", 409);
-      if (msg.includes("User_phone_key")) return jsonError("PHONE_EXISTS", 409);
+      const err = e as { code?: string; meta?: { target?: unknown } };
+      if (err?.code === "P2002") {
+        const target = JSON.stringify(err.meta?.target ?? "");
+        if (target.includes("email")) return jsonError("EMAIL_EXISTS", 409);
+        if (target.includes("phone")) return jsonError("PHONE_EXISTS", 409);
+      }
+      console.error("register failed", err?.code ?? "unknown");
       return jsonError("REGISTER_FAILED", 500);
     }
   }
@@ -163,45 +152,93 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ action: st
       await logAudit("LOGIN_FAILED", { req, meta: { email } });
       return jsonError("INVALID_CREDENTIALS", 401);
     }
-    if (await needsMfa(user.role, user.id)) {
-      const code = String(crypto.randomInt(100000, 1000000));
-      await kvSet(`mfa:${email}`, JSON.stringify({ h: hashCode(code), tries: 0 }), 10 * 60 * 1000);
-      const sent = await sendMfaEmail(email, code);
-      await logAudit("MFA_INITIATED", { req, actorUserId: user.id, actorRole: user.role, meta: { emailSent: sent } });
-      return jsonOk({ mfaRequired: true, ...(demo ? { demoCode: code } : {}) });
+    if (await needsMfa(user)) {
+      const enrolled = !!user.totpEnabledAt && !!user.totpSecretEnc;
+      const challenge = signChallenge(user.id, user.tokenVersion, enrolled ? "verify" : "enroll");
+      await logAudit(enrolled ? "MFA_INITIATED" : "MFA_ENROLL_REQUIRED", { req, actorUserId: user.id, actorRole: user.role });
+      return jsonOk({ mfaRequired: true, mfaMethod: "totp", mfaEnrollRequired: !enrolled, challenge });
     }
-    await db.user.update({ where: { id: user.id }, data: { lastLoginAt: new Date() } });
-    await logAudit("LOGIN", { req, actorUserId: user.id, actorRole: user.role });
-    const token = await setSessionCookie({ id: user.id, role: user.role, tokenVersion: user.tokenVersion, labId: user.labId });
-    return jsonOk({ user: { id: user.id, email: user.email, fullName: user.fullName, role: user.role, labId: user.labId }, ...(demo ? { sessionToken: token } : {}) });
+    return finishLogin(req, user, "LOGIN", demo);
   }
 
-  // ---------- mfa-verify ----------
+  // ---------- mfa-verify (TOTP أو رمز استرداد) ----------
   if (action === "mfa-verify") {
     const body = await readJson(req);
-    const email = String(body?.email ?? "").trim().toLowerCase();
+    const ch = verifyChallenge(String(body?.challenge ?? ""), "verify");
     const code = String(body?.code ?? "").trim();
-    if (!email || !code) return jsonError("MISSING_FIELDS", 400);
-    if (!(await rateLimit(`mfa:${email}`, 5, 10 * 60 * 1000))) {
-      await kvDel(`mfa:${email}`);
-      await logAudit("MFA_LOCKED", { req, meta: { email } });
-      return jsonError("MFA_EXPIRED", 429);
+    if (!ch || !code) return jsonError("MFA_EXPIRED", 401);
+    if (!(await rateLimit(`mfa:${ch.userId}`, 5, 10 * 60 * 1000)) || !(await rateLimit(`mfa-ip:${ip}`, 30, 10 * 60 * 1000))) {
+      await logAudit("MFA_LOCKED", { req, actorUserId: ch.userId });
+      return jsonError("RATE_LIMITED", 429);
     }
-    const user = await db.user.findUnique({ where: { email } });
-    if (!user || !user.isActive) return jsonError("MFA_EXPIRED", 401);
-    const rec = await kvGet(`mfa:${email}`);
-    if (!rec) return jsonError("MFA_EXPIRED", 401);
-    const parsed = JSON.parse(rec) as { h: string; tries: number };
-    if (!codeMatches(code, parsed.h)) {
-      parsed.tries += 1;
-      await kvSet(`mfa:${email}`, JSON.stringify(parsed), 10 * 60 * 1000);
+    const user = await db.user.findUnique({ where: { id: ch.userId } });
+    if (!user || !user.isActive || user.tokenVersion !== ch.tv || !user.totpSecretEnc || !user.totpEnabledAt) return jsonError("MFA_EXPIRED", 401);
+    const secret = openSecret(user.totpSecretEnc);
+    let ok = !!secret && /^\d{6}$/.test(code.replace(/\s/g, "")) && (await checkTotp(user.id, secret, code));
+    let usedRecovery = false;
+    if (!ok && !/^\d{6}$/.test(code.replace(/\s/g, ""))) {
+      ok = await consumeRecovery(user.id, code);
+      usedRecovery = ok;
+    }
+    if (!ok) {
+      await logAudit("MFA_FAILED", { req, actorUserId: user.id, actorRole: user.role });
       return jsonError("MFA_INVALID", 401);
     }
-    await kvDel(`mfa:${email}`);
-    await db.user.update({ where: { id: user.id }, data: { lastLoginAt: new Date() } });
-    await logAudit("LOGIN_MFA", { req, actorUserId: user.id, actorRole: user.role });
-    const token = await setSessionCookie({ id: user.id, role: user.role, tokenVersion: user.tokenVersion, labId: user.labId });
-    return jsonOk({ user: { id: user.id, email: user.email, fullName: user.fullName, role: user.role, labId: user.labId }, ...(demo ? { sessionToken: token } : {}) });
+    await rateLimitReset(`mfa:${user.id}`);
+    return finishLogin(req, user, usedRecovery ? "LOGIN_MFA_RECOVERY" : "LOGIN_MFA", demo);
+  }
+
+  // ---------- totp-setup: يولّد سرًّا جديدًا (لا يفعّله قبل إثبات الحيازة) ----------
+  if (action === "totp-setup") {
+    const body = await readJson(req);
+    const ch = verifyChallenge(String(body?.challenge ?? ""), "enroll");
+    if (!ch) return jsonError("MFA_EXPIRED", 401);
+    if (!(await rateLimit(`totp-setup:${ch.userId}`, 10, 10 * 60 * 1000))) return jsonError("RATE_LIMITED", 429);
+    const user = await db.user.findUnique({ where: { id: ch.userId } });
+    if (!user || !user.isActive || user.tokenVersion !== ch.tv || user.totpEnabledAt) return jsonError("MFA_EXPIRED", 401);
+    const secret = generateTotpSecret();
+    await db.user.update({ where: { id: user.id }, data: { totpSecretEnc: sealSecret(secret) } });
+    return jsonOk({ secret, otpauthUri: otpauthUri(secret, user.email) });
+  }
+
+  // ---------- totp-enable: يثبت الحيازة، يفعّل، يعيد رموز الاسترداد مرة واحدة ----------
+  if (action === "totp-enable") {
+    const body = await readJson(req);
+    const ch = verifyChallenge(String(body?.challenge ?? ""), "enroll");
+    const code = String(body?.code ?? "").trim();
+    if (!ch) return jsonError("MFA_EXPIRED", 401);
+    if (!(await rateLimit(`mfa:${ch.userId}`, 5, 10 * 60 * 1000))) return jsonError("RATE_LIMITED", 429);
+    const user = await db.user.findUnique({ where: { id: ch.userId } });
+    if (!user || !user.isActive || user.tokenVersion !== ch.tv || user.totpEnabledAt || !user.totpSecretEnc) return jsonError("MFA_EXPIRED", 401);
+    const secret = openSecret(user.totpSecretEnc);
+    if (!secret || !(await checkTotp(user.id, secret, code))) return jsonError("MFA_INVALID", 401);
+    const codes = generateRecoveryCodes();
+    await db.$transaction([
+      db.totpRecoveryCode.deleteMany({ where: { userId: user.id } }),
+      db.totpRecoveryCode.createMany({ data: codes.map((c) => ({ userId: user.id, codeHash: hashRecovery(c) })) }),
+      db.user.update({ where: { id: user.id }, data: { totpEnabledAt: new Date() } }),
+    ]);
+    await logAudit("TOTP_ENABLED", { req, actorUserId: user.id, actorRole: user.role });
+    const res = await finishLogin(req, user, "LOGIN_MFA", demo);
+    const data = await res.json();
+    return jsonOk({ ...data, recoveryCodes: codes });
+  }
+
+  // ---------- totp-reset: مسؤول يصفّر TOTP لحساب مهني فقد جهازه ورموزه ----------
+  if (action === "totp-reset") {
+    const admin = await getSessionUser();
+    if (!admin || admin.role !== "ADMIN") return jsonError("FORBIDDEN", 403);
+    const body = await readJson(req);
+    const targetId = String(body?.userId ?? "");
+    if (!targetId || targetId === admin.id) return jsonError("INVALID_TARGET", 400);
+    const target = await db.user.findUnique({ where: { id: targetId } });
+    if (!target) return jsonError("NOT_FOUND", 404);
+    await db.$transaction([
+      db.totpRecoveryCode.deleteMany({ where: { userId: targetId } }),
+      db.user.update({ where: { id: targetId }, data: { totpSecretEnc: null, totpEnabledAt: null, tokenVersion: { increment: 1 } } }),
+    ]);
+    await logAudit("TOTP_RESET", { req, actorUserId: admin.id, actorRole: admin.role, entityType: "User", entityId: targetId });
+    return jsonOk({ ok: true });
   }
 
   // ---------- logout ----------
