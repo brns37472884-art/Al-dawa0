@@ -1000,5 +1000,6 @@ export const en: Record<DictKey, string> = {
   "a.plans.note": "Prices are edited in the Settings tab (PLAN_ keys). A package is visible to customers only after approval here.",
   "sub.err.AGE_NOT_ELIGIBLE": "This package does not fit your age — pick your age group's package",
   "sub.err.NEED_BASE_PLAN": "Follow-up packages open after completing your first package",
+  "plans.includesLine": "Includes the tests and doctor review",
   "e2e.note": "Data on this screen is demo data for testing",
 };

@@ -17,6 +17,7 @@ export function ageText(p: Pick<PlanView, "ageMin" | "ageMax">, t: (k: string, v
 export function PlanCard({ p, footer, selected, onClick }: { p: PlanView; footer?: ReactNode; selected?: boolean; onClick?: () => void }) {
   const { t, lang } = useLang();
   const ar = lang === "ar";
+  const age = ageText(p, t);
   return (
     <Card className={`card-hover h-full ${selected ? "border-medblue ring-2 ring-medblue/30" : ""}`}>
       <div
@@ -28,6 +29,7 @@ export function PlanCard({ p, footer, selected, onClick }: { p: PlanView; footer
       >
         <CardContent className="flex h-full flex-col p-5">
           <h3 className="text-lg font-bold text-navy">{ar ? p.nameAr : p.nameEn}</h3>
+          {age && <div className="mt-1 text-sm font-semibold text-muted">{age}</div>}
 
           {p.priceEgp === null ? (
             <div className="mt-2 text-xl font-extrabold text-medblue">{t("plans.doctorOnly")}</div>
@@ -39,6 +41,8 @@ export function PlanCard({ p, footer, selected, onClick }: { p: PlanView; footer
               </div>
             </div>
           )}
+
+          <p className="mt-3 text-sm font-semibold text-success">{t("plans.includesLine")}</p>
 
           <div className="mt-auto pt-4">
             {footer}

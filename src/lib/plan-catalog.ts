@@ -127,7 +127,7 @@ export const PLAN_CATALOG: CatalogPlan[] = [
     ],
   },
   {
-    key: "OLDER", kind: "DOCTOR_ONLY", ageMin: 76, ageMax: null, nameAr: "76 سنة فأكثر", nameEn: "76 and over", sortOrder: 70,
+    key: "OLDER", kind: "DOCTOR_ONLY", ageMin: 76, ageMax: null, nameAr: "الحالات المختلفة", nameEn: "Special cases", sortOrder: 70,
     base: [], includesAr: ["بقرار الطبيب فقط — بدون سعر ثابت"], includesEn: ["Doctor's decision only — no fixed price"], extras: [],
   },
   {
