@@ -1,0 +1,95 @@
+name: verify
+# يشتغل على الفروع غير الإنتاجية فقط — Postgres/Redis مؤقتين على GitHub (لا اتصال بالإنتاج)
+on:
+  push:
+    branches: ["hardening/**"]
+  workflow_dispatch:
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    services:
+      postgres:
+        image: postgres:16
+        env: { POSTGRES_USER: ci, POSTGRES_PASSWORD: ci, POSTGRES_DB: aldawa }
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U ci" --health-interval 5s --health-timeout 5s --health-retries 10
+      redis:
+        image: redis:7
+        ports: ["6379:6379"]
+        options: >-
+          --health-cmd "redis-cli ping" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      DATABASE_URL: postgresql://ci:ci@localhost:5432/aldawa
+      REDIS_URL: redis://localhost:6379
+      JWT_SECRET: ci-only-jwt-secret-0123456789abcdef0123456789abcdef
+      LAB_ENC_KEY: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+      PUBLIC_BASE_URL: http://localhost:8080
+      COOKIE_SECURE: "false"
+      PORT: "8080"
+      ADMIN_EMAIL: admin@test.local
+      ADMIN_PASSWORD: Test-Admin-Pass-123!
+      PLANS_AUTO_APPROVE: "true"
+      IT_BASE_URL: http://localhost:8080
+      E2E_BASE_URL: http://localhost:8080
+      E2E_ALLOW_STAGING: "yes"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - name: 1. npm ci
+        run: npm ci
+      - name: 2. prisma generate
+        run: npx prisma generate
+      - name: 3. typecheck
+        if: always()
+        run: npm run typecheck
+      - name: 4. lint
+        if: always()
+        run: npm run lint
+      - name: 5. unit tests
+        if: always()
+        run: npx vitest run --passWithNoTests=false
+      - name: 6. i18n parity
+        if: always()
+        run: npm run i18n:check
+      - name: 7. migrate + seed + admin (production mode)
+        if: always()
+        run: NODE_ENV=production sh scripts/migrate.sh
+      - name: 8. build
+        if: always()
+        run: npm run build
+      - name: 9. start server
+        if: always()
+        run: |
+          (NODE_ENV=production nohup npm start -- -p 8080 > server.log 2>&1 &)
+          for i in $(seq 1 60); do curl -sf localhost:8080/api/ready && exit 0; sleep 2; done
+          echo "server did not become ready"; tail -50 server.log; exit 1
+      - name: 10. integration tests
+        if: always()
+        run: npx vitest run -c vitest.int.config.ts
+      - name: 11. playwright E2E
+        if: always()
+        run: |
+          npx playwright install --with-deps chromium
+          npx playwright test
+      - name: 12. backup / restore (incl. StoredFile)
+        if: always()
+        run: |
+          sudo apt-get install -y postgresql-client >/dev/null 2>&1 || true
+          pg_dump "$DATABASE_URL" -Fc -f backup.dump
+          psql "postgresql://ci:ci@localhost:5432/postgres" -c "CREATE DATABASE restored;"
+          pg_restore -d "postgresql://ci:ci@localhost:5432/restored" backup.dump
+          for t in '"User"' '"Plan"' '"StoredFile"'; do
+            a=$(psql "$DATABASE_URL" -Atc "select count(*) from $t")
+            b=$(psql "postgresql://ci:ci@localhost:5432/restored" -Atc "select count(*) from $t")
+            echo "$t original=$a restored=$b"; [ "$a" = "$b" ] || exit 1
+          done
+      - name: server log
+        if: always()
+        run: tail -100 server.log || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: reports, path: "playwright-report\nserver.log", if-no-files-found: ignore }
