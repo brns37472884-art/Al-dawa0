@@ -22,7 +22,9 @@
     "db:seed": "tsx prisma/seed.ts",
     "db:seed-production": "tsx prisma/seed-production.ts",
     "gen-env": "node scripts/gen-env.mjs",
-    "init-production": "tsx scripts/init-production.ts"
+    "init-production": "tsx scripts/init-production.ts",
+    "test:e2e": "playwright test",
+    "test:load": "k6 run tests/load/k6-staging.js"
   },
   "prisma": {
     "seed": "tsx prisma/seed.ts"

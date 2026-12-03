@@ -71,6 +71,14 @@ export async function requireCapability(cap: Capability): Promise<SessionUser | 
   return user;
 }
 
+/** يكفي أي قدرة من القائمة (مثلاً: المريض أو الطبيب لقراءة تقرير) — الملكية/الإسناد تُفحص بعدها في المسار */
+export async function requireAnyCapability(caps: Capability[]): Promise<SessionUser | Response> {
+  const user = await getSessionUser();
+  if (!user) return jsonError("UNAUTHORIZED", 401);
+  if (!caps.some((c) => can(user.role, c))) return jsonError("FORBIDDEN", 403);
+  return user;
+}
+
 /** بوابة المعمل: دور معمل + معمل مرتبط ومفعّل — كل الاستعلامات مقيدة بـ labId */
 export async function requireLab(): Promise<
   { user: SessionUser; labId: string; canReviewHolds: boolean } | Response

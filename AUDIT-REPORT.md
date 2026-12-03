@@ -58,3 +58,29 @@
 ## 6) المتغيرات المطلوبة (بلا قيم)
 `DATABASE_URL`, `REDIS_URL`, `JWT_SECRET`, `LAB_ENC_KEY`, `NODE_ENV=production`, `PUBLIC_BASE_URL`, `TRUSTED_PROXY`, `ADMIN_EMAIL`, `ADMIN_PASSWORD`, `EMAIL_VERIFICATION_REQUIRED`.
 اختيارية: `SMTP_*`, `SMS_PROVIDER`/`SMS_WEBHOOK_URL`/`SMS_WEBHOOK_TOKEN`, `WHATSAPP_PROVIDER`/`WHATSAPP_WEBHOOK_URL`/`WHATSAPP_WEBHOOK_TOKEN`, `STORAGE_PROVIDER` (`db` افتراضي في الإنتاج | `s3`), `S3_*`, `PLANS_AUTO_APPROVE` (مؤقت).
+
+---
+# الجولة الثانية (branch: hardening/full-audit — مبني فوق PR #2 + الجولة الأولى)
+> لا يزال فحصًا ثابتًا + اختبارات وحدة. لم يُبنَ المشروع ولم تُشغَّل E2E/Load هنا (لا بيئة تشغيل). السكربتات جاهزة للتشغيل على Staging.
+
+## إصلاحات
+| الخطورة | الخطأ | الإصلاح |
+|---|---|---|
+| **عالية (عطل وظيفي)** | لوحة الدكتور تنادي `GET /api/reports/[id]` و`/file` لكنهما يطلبان `patient:self` والدكتور لا يملكها → 403: الطبيب لا يفتح الحالة ولا الملف الأصلي | `requireAnyCapability(["patient:self","doctor:review"])` للـGET فقط؛ فحص الإسناد/الملكية داخل `canAccess` كما هو؛ الكتابة (PATCH) للمريض فقط |
+| متوسطة (أداء) | N+1 في أقسام الأدمن `labs` و`network` (3–5 استعلامات لكل معمل) | `groupBy` (3 استعلامات تجميع) + استعلام خام واحد للقيم الحرجة |
+| متوسطة | تنظيف النتائج المعلقة (claim + worker) بلا `take` | دفعات 200 |
+| متوسطة | مهام BullMQ: محاولة ثانية فورية بلا backoff؛ لا تسجيل للمهام الفاشلة؛ أخطاء Redis بالعامل صامتة | `attempts:3` + exponential backoff، `removeOnFail:1000`، مستمعو `failed`/`error` في العامل |
+| متوسطة | بديل الإشعار المباشر عند فشل الطابور كان يرسل `to:""` | يجلب رقم المستخدم؛ وفشل الطابور يُسجَّل بوضوح (وضع متدهور) |
+
+## تحقق ثابت: تطابق الصلاحيات بين الواجهة والـ API
+سكربت يقارن كل استدعاء `/api/...` في كل لوحة (مريض/دكتور/معمل/مسؤول طبي/أدمن) بصلاحية المسار: **0 عدم تطابق** بعد الإصلاح.
+
+## ملفات اختبار جديدة (لم تُشغَّل هنا)
+`playwright.config.ts`، `tests/e2e/{public,rbac,subscription}.spec.ts`، `tests/load/k6-staging.js` — تشترط `E2E_ALLOW_STAGING=yes` / `I_CONFIRM_STAGING=yes` لمنع تشغيلها على الإنتاج.
+
+## ما زال NOT TESTED / مفتوح
+- `next build` و`tsc` الكاملان، `npm test` الحقيقي، اختبارات التكامل (PR #2) — على CI/Staging.
+- E2E وk6 وقياس P50/P95/P99 والاختناق الفعلي، النسخ الاحتياطي واستعادته.
+- **CSP كاملة (`script-src`)**: غير موجودة (يوجد `frame-ancestors` وnosniff وHSTS وReferrer/Permissions). تحتاج nonces مع Next — تُجرَّب على Staging.
+- العامل لا يُشغِّل صيانة مرة واحدة عند تعدد النسخ (تعمل في كل نسخة؛ العمليات متكررة الأمان لكن مهدرة) — الأفضل Repeatable Job في BullMQ.
+- حالة "لوحة الأدمن ترى بيانات اتصال المرضى (إيميل/هاتف)" قرار منتج وليس خطأ.

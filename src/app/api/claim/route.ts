@@ -146,6 +146,7 @@ async function expirePending(): Promise<number> {
   const expired = await db.pendingLabResult.findMany({
     where: { status: "PENDING", createdAt: { lt: cutoff } },
     select: { id: true, filePath: true },
+    take: 200, // دفعات: لا نحمّل كل المنتهية دفعة واحدة (تُستكمل في الاستدعاء التالي)
   });
   const store = storage();
   for (const p of expired) {

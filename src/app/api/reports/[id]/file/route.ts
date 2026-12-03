@@ -1,6 +1,6 @@
 import { NextRequest } from "next/server";
 import { db } from "@/lib/db";
-import { requireCapability } from "@/lib/permissions";
+import { requireAnyCapability } from "@/lib/permissions";
 import { jsonError } from "@/lib/auth";
 import { logAudit } from "@/lib/api-utils";
 import { storage } from "@/lib/storage";
@@ -15,7 +15,7 @@ const MIME: Record<string, string> = {
 
 /** GET /api/reports/[id]/file — الملف الأصلي لمن يحق له فقط، بلا تخزين مؤقت */
 export async function GET(_req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
-  const user = await requireCapability("patient:self");
+  const user = await requireAnyCapability(["patient:self", "doctor:review"]); // الطبيب: فرع isDoctor بالأسفل يفحص الإسناد
   if (user instanceof Response) return user;
   const { id } = await ctx.params;
   const report = await db.medicalReport.findUnique({ where: { id } });

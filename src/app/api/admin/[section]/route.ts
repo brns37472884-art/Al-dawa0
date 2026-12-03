@@ -70,16 +70,15 @@ export async function GET(_req: NextRequest, ctx: { params: Promise<{ section: s
       orderBy: { createdAt: "asc" },
       include: { markaz: { select: { name: true } }, staff: { select: { id: true, email: true, fullName: true, role: true } } },
     });
-    const stats = await Promise.all(
-      labs.map(async (l) => {
-        const [uploads, pending, corrections] = await Promise.all([
-          db.medicalReport.count({ where: { labId: l.id, source: "LAB_DIRECT" } }),
-          db.pendingLabResult.count({ where: { labId: l.id, status: "PENDING" } }),
-          db.reportCorrection.count({ where: { labId: l.id, status: "OPEN" } }),
-        ]);
-        return { id: l.id, uploads, pending, corrections };
-      })
-    );
+    // 3 استعلامات تجميع بدل 3 استعلامات لكل معمل (N+1)
+    const [upRows, pendRows, corrRows] = await Promise.all([
+      db.medicalReport.groupBy({ by: ["labId"], where: { source: "LAB_DIRECT", labId: { not: null } }, _count: { _all: true } }),
+      db.pendingLabResult.groupBy({ by: ["labId"], where: { status: "PENDING" }, _count: { _all: true } }),
+      db.reportCorrection.groupBy({ by: ["labId"], where: { status: "OPEN" }, _count: { _all: true } }),
+    ]);
+    const countMap = (rows: Array<{ labId: string | null; _count: { _all: number } }>) => new Map(rows.map((r) => [r.labId, r._count._all]));
+    const upM = countMap(upRows), pendM = countMap(pendRows), corrM = countMap(corrRows);
+    const stats = labs.map((l) => ({ id: l.id, uploads: upM.get(l.id) ?? 0, pending: pendM.get(l.id) ?? 0, corrections: corrM.get(l.id) ?? 0 }));
     return jsonOk({
       labs: labs.map((l) => ({
         id: l.id, name: l.name, licenseNumber: l.licenseNumber, markazName: l.markaz?.name ?? null,
@@ -187,23 +186,31 @@ export async function GET(_req: NextRequest, ctx: { params: Promise<{ section: s
 
   if (section === "network") {
     const labs = await db.lab.findMany({ include: { markaz: { select: { name: true } } } });
-    const rows = await Promise.all(
-      labs.map(async (l) => {
-        const [uploads, opened, corrections, critical, pending] = await Promise.all([
-          db.medicalReport.count({ where: { labId: l.id, source: "LAB_DIRECT" } }),
-          db.medicalReport.count({ where: { labId: l.id, source: "LAB_DIRECT", patientOpenedAt: { not: null } } }),
-          db.reportCorrection.count({ where: { labId: l.id } }),
-          db.medicalReport.count({ where: { labId: l.id, source: "LAB_DIRECT", values: { some: { flag: { startsWith: "CRITICAL" } } } } }),
-          db.pendingLabResult.count({ where: { labId: l.id, status: "PENDING" } }),
-        ]);
-        return {
-          id: l.id, name: l.name, markazName: l.markaz?.name ?? null, isActive: l.isActive, isVerified: l.isVerified,
-          uploads, openedPct: uploads ? Math.round((opened / uploads) * 100) : 0,
-          correctionPct: uploads ? Math.round((corrections / uploads) * 100) : 0,
-          critical, pending,
-        };
-      })
-    );
+    const [upRows, openRows, corrRows, pendRows, critRows] = await Promise.all([
+      db.medicalReport.groupBy({ by: ["labId"], where: { source: "LAB_DIRECT", labId: { not: null } }, _count: { _all: true } }),
+      db.medicalReport.groupBy({ by: ["labId"], where: { source: "LAB_DIRECT", labId: { not: null }, patientOpenedAt: { not: null } }, _count: { _all: true } }),
+      db.reportCorrection.groupBy({ by: ["labId"], _count: { _all: true } }),
+      db.pendingLabResult.groupBy({ by: ["labId"], where: { status: "PENDING" }, _count: { _all: true } }),
+      db.$queryRaw<Array<{ labId: string; n: bigint }>>`
+        SELECT r."labId" AS "labId", COUNT(DISTINCT r."id") AS n
+        FROM "MedicalReport" r JOIN "ExtractedValue" v ON v."reportId" = r."id"
+        WHERE r."source"::text = 'LAB_DIRECT' AND r."labId" IS NOT NULL AND v."flag" LIKE 'CRITICAL%'
+        GROUP BY r."labId"`,
+    ]);
+    const countMap = (rows: Array<{ labId: string | null; _count: { _all: number } }>) => new Map(rows.map((r) => [r.labId, r._count._all]));
+    const upM = countMap(upRows), openM = countMap(openRows), corrM = countMap(corrRows), pendM = countMap(pendRows);
+    const critM = new Map(critRows.map((r) => [r.labId, Number(r.n)]));
+    const rows = labs.map((l) => {
+      const uploads = upM.get(l.id) ?? 0;
+      const opened = openM.get(l.id) ?? 0;
+      const corrections = corrM.get(l.id) ?? 0;
+      return {
+        id: l.id, name: l.name, markazName: l.markaz?.name ?? null, isActive: l.isActive, isVerified: l.isVerified,
+        uploads, openedPct: uploads ? Math.round((opened / uploads) * 100) : 0,
+        correctionPct: uploads ? Math.round((corrections / uploads) * 100) : 0,
+        critical: critM.get(l.id) ?? 0, pending: pendM.get(l.id) ?? 0,
+      };
+    });
     return jsonOk({ labs: rows });
   }
 

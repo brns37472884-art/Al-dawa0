@@ -52,6 +52,15 @@ const notifyWorker = new Worker(
   { connection, concurrency: 5 }
 );
 
+// تسجيل المهام الفاشلة وأخطاء الاتصال (لا أسرار ولا بيانات طبية — معرّف المهمة وسبب الفشل فقط)
+for (const [name, w] of [["extract", extractWorker], ["notify", notifyWorker]] as const) {
+  w.on("failed", (job, err) => {
+    const final = job ? job.attemptsMade >= (job.opts.attempts ?? 1) : false;
+    console.error(`[WORKER:${name}] فشل job=${job?.id} محاولة=${job?.attemptsMade}/${job?.opts.attempts ?? 1}${final ? " (نهائي)" : ""}: ${err.message}`);
+  });
+  w.on("error", (err) => console.error(`[WORKER:${name}] خطأ اتصال/Redis: ${err.message}`));
+}
+
 /** صيانة دورية: انتهاء صلاحية النتائج المعلقة + تذكيرات الفحوصات */
 const maintenance = setInterval(
   async () => {
@@ -64,6 +73,7 @@ const maintenance = setInterval(
       const expired = await db.pendingLabResult.findMany({
         where: { status: "PENDING", createdAt: { lt: cutoff } },
         select: { id: true, filePath: true },
+        take: 200, // دفعات — تُستكمل في الدورة التالية
       });
       for (const p of expired) {
         if (p.filePath) {

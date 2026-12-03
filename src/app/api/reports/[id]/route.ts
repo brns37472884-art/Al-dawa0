@@ -1,6 +1,6 @@
 import { NextRequest } from "next/server";
 import { db } from "@/lib/db";
-import { requireCapability } from "@/lib/permissions";
+import { requireCapability, requireAnyCapability } from "@/lib/permissions";
 import { jsonError, jsonOk } from "@/lib/auth";
 import { readJson, logAudit } from "@/lib/api-utils";
 import { recordAndPublish } from "@/lib/events";
@@ -19,7 +19,8 @@ async function canAccess(userId: string, role: string, reportId: string) {
 }
 
 export async function GET(_req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
-  const user = await requireCapability("patient:self");
+  // المريض (مالك التقرير) أو الطبيب المسند/المراجع — canAccess تفحص الملكية/الإسناد؛ الكتابة (PATCH) للمريض فقط
+  const user = await requireAnyCapability(["patient:self", "doctor:review"]);
   if (user instanceof Response) return user;
   const { id } = await ctx.params;
   const { report } = await canAccess(user.id, user.role, id);

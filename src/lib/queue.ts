@@ -32,10 +32,10 @@ export async function enqueueExtraction(reportId: string): Promise<void> {
   const q = await getQueues();
   if (q) {
     try {
-      await q.extract.add("extract", { reportId }, { jobId: `extract:${reportId}`, removeOnComplete: 500, removeOnFail: 500, attempts: 2 });
+      await q.extract.add("extract", { reportId }, { jobId: `extract:${reportId}`, removeOnComplete: 500, removeOnFail: 1000, attempts: 3, backoff: { type: "exponential", delay: 5000 } });
       return;
-    } catch {
-      /* فشل طابور → مباشر */
+    } catch (e) {
+      console.error(`[QUEUE] فشل إضافة مهمة الاستخراج — تنفيذ مباشر داخل العملية (وضع متدهور): ${e instanceof Error ? e.message : e}`);
     }
   }
   const { processReport } = await import("@/lib/agents/reader");
@@ -49,12 +49,16 @@ export async function enqueueNotify(job: { userId: string; channel: "SMS" | "WHA
   const q = await getQueues();
   if (q) {
     try {
-      await q.notify.add("notify", job, { removeOnComplete: 500, attempts: 2 });
+      await q.notify.add("notify", job, { removeOnComplete: 500, removeOnFail: 1000, attempts: 3, backoff: { type: "exponential", delay: 10_000 } });
       return;
-    } catch {
-      /* فشل طابور → مباشر */
+    } catch (e) {
+      console.error(`[QUEUE] فشل إضافة مهمة الإشعار — إرسال مباشر (وضع متدهور): ${e instanceof Error ? e.message : e}`);
     }
   }
+  // مباشر: نجلب رقم المستخدم (كان يُرسل to:"" وهو خطأ)
+  const { db } = await import("@/lib/db");
+  const user = await db.user.findUnique({ where: { id: job.userId }, select: { phone: true } });
+  if (!user?.phone) return;
   const { sendOutbound } = await import("@/lib/notifications");
-  await sendOutbound({ channel: job.channel, to: "", template: job.template }, { userId: job.userId, link: job.link });
+  await sendOutbound({ channel: job.channel, to: user.phone, template: job.template }, { userId: job.userId, link: job.link });
 }
