@@ -78,13 +78,14 @@ jobs:
       - name: 12. backup / restore (incl. StoredFile)
         if: always()
         run: |
-          sudo apt-get install -y postgresql-client >/dev/null 2>&1 || true
-          pg_dump "$DATABASE_URL" -Fc -f backup.dump
-          psql "postgresql://ci:ci@localhost:5432/postgres" -c "CREATE DATABASE restored;"
-          pg_restore -d "postgresql://ci:ci@localhost:5432/restored" backup.dump
+          # أدوات postgres 16 مطابقة لإصدار الخادم (عميل أحدث يطلع خطأ transaction_timeout)
+          PG="docker run --rm --network host -v $PWD:/w -w /w postgres:16"
+          $PG pg_dump "$DATABASE_URL" -Fc -f backup.dump
+          $PG psql "postgresql://ci:ci@localhost:5432/postgres" -c "CREATE DATABASE restored;"
+          $PG pg_restore --no-owner -d "postgresql://ci:ci@localhost:5432/restored" backup.dump
           for t in '"User"' '"Plan"' '"StoredFile"'; do
-            a=$(psql "$DATABASE_URL" -Atc "select count(*) from $t")
-            b=$(psql "postgresql://ci:ci@localhost:5432/restored" -Atc "select count(*) from $t")
+            a=$($PG psql "$DATABASE_URL" -Atc "select count(*) from $t")
+            b=$($PG psql "postgresql://ci:ci@localhost:5432/restored" -Atc "select count(*) from $t")
             echo "$t original=$a restored=$b"; [ "$a" = "$b" ] || exit 1
           done
       - name: server log

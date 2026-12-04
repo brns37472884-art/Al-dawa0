@@ -389,7 +389,6 @@ function PaymentRequestsTab({ data, post }: { data: Record<string, unknown>; pos
           </div>
           <a href={`/api/payments/requests/${r.id}/proof`} target="_blank" rel="noopener noreferrer" className="block w-40">
             {r.proofMime.startsWith("image/") ? (
-              // eslint-disable-next-line @next/next/no-img-element
               <img src={`/api/payments/requests/${r.id}/proof`} alt={t("a.payreq.proof")} className="max-h-40 w-40 rounded-xl border border-line object-contain" />
             ) : (
               <span className="flex h-24 items-center justify-center rounded-xl border border-line bg-lightblue text-xs font-bold text-medblue-dark">PDF — {t("a.payreq.open")}</span>
